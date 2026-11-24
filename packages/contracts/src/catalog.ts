@@ -477,13 +477,34 @@ TOOL_CATALOG.push({
         {
           field: 'department',
           description:
-            'Pôle d’affectation (nom exact) ; vide = votre pôle. Autre pôle : réservé aux agents rattachés directement au dirigeant',
+            'Pôle d’affectation (nom exact) ; vide = votre pôle. Autre pôle : réservé aux agents rattachés au dirigeant et au responsable RH',
         },
         {
           field: 'role',
           description:
-            '« specialist » (défaut) ou « manager » (manager : réservé aux agents rattachés directement au dirigeant)',
+            '« specialist » (défaut) ou « manager » (réservé aux agents rattachés au dirigeant et au responsable RH)',
         },
+        {
+          field: 'reportsTo',
+          description:
+            'Nom du manager auquel le nouvel agent rendra compte ; vide = vous. Autre manager : réservé aux agents rattachés au dirigeant et au responsable RH',
+        },
+      ],
+    },
+    {
+      action: 'request_hire',
+      kind: 'write',
+      risk: 'internal_write',
+      label: 'Demander un recrutement au pôle RH',
+      input: { field: 'position', description: 'Intitulé du poste à pourvoir' },
+      moreInputs: [
+        { field: 'department', description: 'Pôle d’affectation (nom exact) ; vide = votre pôle' },
+        {
+          field: 'details',
+          description:
+            'Besoin : missions du poste, compétences, outils souhaités, livrables attendus',
+        },
+        { field: 'justification', description: 'Pourquoi ce poste est nécessaire maintenant' },
       ],
     },
   ],

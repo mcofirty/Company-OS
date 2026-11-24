@@ -3,6 +3,7 @@ import { instructionsFor, PROMPT_VERSION } from '@company-os/agents';
 import { anchorsOfKind, HQ_MAP } from '@company-os/world';
 import type { ApprovalView } from '@company-os/contracts';
 import type { Db } from '../client';
+import { isHrDepartment } from './hierarchy';
 import { DomainError } from '../errors';
 import { withOrgTx, type OrgTxContext } from '../events';
 import { approvalView } from '../views';
@@ -192,6 +193,8 @@ export async function proposeSubordinate(
     department?: string;
     /** « specialist » (défaut) ou « manager ». */
     role?: string;
+    /** Manager du nouvel agent (nom ou identifiant) ; vide = le proposant. */
+    reportsTo?: string;
     idempotencyKey: string;
     correlationId: string;
     causationId: string | null;
@@ -217,13 +220,15 @@ export async function proposeSubordinate(
     }
     // Agent rattaché directement au dirigeant humain (ex. assistant personnel) : peut proposer un
     // agent dans n'importe quel pôle, y compris un manager. Les autres : un spécialiste de leur pôle.
-    const topLevel = manager.managerId === null;
+    // Responsable RH (manager du pôle RH) : recrute pour toute l'entreprise, comme un agent de tête.
+    const hr = isHrDepartment(manager.department);
+    const topLevel = manager.managerId === null || hr;
     const role: 'specialist' | 'manager' =
       (input.role ?? '').trim().toLowerCase() === 'manager' ? 'manager' : 'specialist';
     if (role === 'manager' && !topLevel) {
       throw new DomainError(
         'POLICY_DENIED',
-        'Proposer un manager : réservé aux agents rattachés directement au dirigeant',
+        'Proposer un manager : réservé aux agents rattachés directement au dirigeant et au responsable RH',
       );
     }
     let target = manager.department;
@@ -242,10 +247,47 @@ export async function proposeSubordinate(
       if (found.id !== manager.departmentId && !topLevel) {
         throw new DomainError(
           'POLICY_DENIED',
-          'Recruter dans un autre pôle : réservé aux agents rattachés directement au dirigeant',
+          'Recruter dans un autre pôle : réservé aux agents rattachés directement au dirigeant et au responsable RH',
         );
       }
       target = found;
+    }
+    // Rattachement : le proposant par défaut ; un autre manager (agents de tête / RH) si demandé,
+    // sinon le responsable du pôle cible quand on recrute pour un autre pôle.
+    let reportsTo: { id: string; name: string } = { id: manager.id, name: manager.name };
+    const wantedBoss = norm(input.reportsTo ?? '');
+    if (wantedBoss && wantedBoss !== norm(manager.name) && wantedBoss !== norm(manager.id)) {
+      if (!topLevel) {
+        throw new DomainError(
+          'POLICY_DENIED',
+          'Rattacher à un autre manager : réservé aux agents rattachés au dirigeant et au responsable RH',
+        );
+      }
+      const candidates = await tx.agent.findMany({
+        where: { orgId, deletedAt: null, status: 'active' },
+        select: { id: true, name: true, role: true },
+      });
+      const boss = candidates.find((a) => norm(a.name) === wantedBoss || norm(a.id) === wantedBoss);
+      if (!boss) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `Manager inconnu « ${input.reportsTo} » : indiquez le nom exact d'un agent`,
+        );
+      }
+      reportsTo = { id: boss.id, name: boss.name };
+    } else if (target.id !== manager.departmentId) {
+      const head = await tx.agent.findFirst({
+        where: {
+          orgId,
+          deletedAt: null,
+          status: 'active',
+          role: 'manager',
+          departmentId: target.id,
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, name: true },
+      });
+      if (head) reportsTo = head;
     }
     const name = input.name.trim().slice(0, 40);
     const title = input.title.trim().slice(0, 60);
@@ -282,7 +324,7 @@ export async function proposeSubordinate(
       role,
       departmentId: target.id,
       roomId: target.roomId,
-      managerId: manager.id,
+      managerId: reportsTo.id,
       avatarId: `avatar-0${(count % 8) + 1}`,
       grants,
       budgetMicros: 1_000_000,
@@ -302,7 +344,8 @@ export async function proposeSubordinate(
           title,
           department: target.name,
           role: role === 'manager' ? 'Manager' : 'Spécialiste',
-          manager: manager.name,
+          manager: reportsTo.name,
+          proposedBy: manager.name,
           goal: payload.goal ?? '',
           tools: Object.entries(grants).map(([t, a]) => `${t}:${a.join('+')}`),
           monthlyBudgetUsd: 1,

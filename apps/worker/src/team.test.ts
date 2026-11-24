@@ -32,14 +32,19 @@ beforeEach(async () => {
 });
 afterAll(() => db.$disconnect());
 
-const hire = (name: string, role: 'manager' | 'specialist', grants: Record<string, string[]>) =>
+const hire = (
+  name: string,
+  role: 'manager' | 'specialist',
+  grants: Record<string, string[]>,
+  dept = 'sales',
+) =>
   createAgentByAdmin(db, {
     orgId,
     actor: admin,
     req: {
       name,
       title: role === 'manager' ? 'Directrice commerciale' : 'Commercial',
-      departmentId: `${orgId.slice(0, 8)}-sales`,
+      departmentId: `${orgId.slice(0, 8)}-${dept}`,
       role,
       grants,
       goal: 'Développer les ventes',
@@ -193,6 +198,79 @@ describe('Équipe d’un manager (live)', () => {
       role: 'specialist',
     });
     expect(unknown).toMatchObject({ status: 'failed', errorCode: 'VALIDATION_ERROR' });
+  });
+
+  it('le DG délègue un recrutement à la RH ; la DRH recrute pour un autre pôle et rattache au DG', async () => {
+    const all = ['list', 'assign', 'wait', 'recruit', 'request_hire'];
+    const { agentId: boss } = await hire(
+      'Romain',
+      'manager',
+      { team: all, company: ['status'] },
+      'direction',
+    );
+    const { agentId: dg } = await hire(
+      'Paul',
+      'manager',
+      { team: all, company: ['status'] },
+      'direction',
+    );
+    const { agentId: drh } = await hire(
+      'Hélène',
+      'manager',
+      { team: all, company: ['status'], web: ['search'] },
+      'rh',
+    );
+    for (const [agentId, managerId] of [
+      [dg, boss],
+      [drh, boss],
+    ] as const)
+      await updateReporting(db, {
+        orgId,
+        actorId: DEV_ADMIN.id,
+        agentId,
+        managerId,
+        role: 'manager',
+      });
+
+    // Le DG demande un recrutement : une mission est confiée à la DRH, rattachée à la sienne.
+    const dgRun = await runOf(dg);
+    const asked = await call(dgRun, dg, 'request_hire', {
+      position: 'Stratège TikTok',
+      department: 'Studio / Marketing',
+      details: 'Imaginer les vidéos, le calendrier et suivre les résultats.',
+      justification: 'Lancement de la promotion musicale',
+    });
+    expect(asked.status).toBe('succeeded');
+    const hrTask = await db.task.findFirstOrThrow({ where: { orgId, agentId: drh } });
+    expect(hrTask).toMatchObject({ requesterType: 'agent', requesterId: dg });
+    expect(hrTask.parentTaskId).not.toBeNull();
+
+    // La DRH (non rattachée au dirigeant) propose pour un autre pôle, rattaché au DG.
+    const hrRun = (await startNextTask(db, orgId))!.runId;
+    const proposed = await call(hrRun, drh, 'recruit', {
+      name: 'Zoé',
+      title: 'Stratège TikTok',
+      goal: 'Faire connaître la musique sur TikTok',
+      instructions: 'Proposer des idées de vidéos et un calendrier.',
+      tools: 'web.search',
+      justification: 'Demande du DG',
+      department: 'Studio / Marketing',
+      role: 'specialist',
+      reportsTo: 'Paul',
+    });
+    expect(proposed.status).toBe('succeeded');
+    const ap = await db.approvalRequest.findFirstOrThrow({ where: { orgId, kind: 'agent_hire' } });
+    expect(ap.safePreview).toMatchObject({ manager: 'Paul', proposedBy: 'Hélène' });
+    await decideApproval(db, {
+      orgId,
+      approvalId: ap.id,
+      decision: 'approved',
+      reviewer: admin,
+      reason: 'ok',
+    });
+    const zoe = await db.agent.findFirstOrThrow({ where: { orgId, name: 'Zoé' } });
+    expect(zoe.managerId).toBe(dg);
+    expect(zoe.departmentId).toBe(`${orgId.slice(0, 8)}-marketing`);
   });
 
   it('manager non rattaché au dirigeant : ni autre pôle, ni manager', async () => {

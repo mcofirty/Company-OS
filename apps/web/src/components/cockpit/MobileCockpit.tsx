@@ -21,6 +21,7 @@ const PREVIEW_LABEL: Record<string, string> = {
   name: 'Nom',
   title: 'Poste',
   manager: 'Rattaché à',
+  proposedBy: 'Proposé par',
   department: 'Pôle',
   role: 'Rôle',
   goal: 'Objectif',

@@ -11,6 +11,7 @@ import {
   proposeAgentHire,
   proposeSubordinate,
   assignToReport,
+  requestHire,
   teamOf,
   startMeeting,
   type Db,
@@ -353,6 +354,47 @@ PLATFORM_ADAPTERS.push(
   },
   {
     toolId: 'team',
+    action: 'request_hire',
+    kind: 'internal',
+    inputSchema: z
+      .object({
+        position: clip(80, 1),
+        department: clip(60),
+        details: clip(2000, 1),
+        justification: clip(400),
+      })
+      .strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      await assertManager(ctx);
+      try {
+        const { task } = await requestHire(ctx.db, {
+          orgId: ctx.orgId,
+          requesterId: ctx.agentId,
+          position: input['position']!,
+          department: input['department'] ?? '',
+          details: input['details']!,
+          justification: input['justification'] ?? '',
+          parentTaskId: ctx.taskId,
+          idempotencyKey: `inv:${ctx.invocationId}`,
+          causationId: ctx.causationId,
+        });
+        return {
+          summary: `Demande de recrutement « ${input['position']} » confiée au pôle RH`.slice(
+            0,
+            200,
+          ),
+          data: { taskId: task.id, status: task.status },
+        };
+      } catch (e) {
+        return asToolError(e);
+      }
+    },
+  },
+  {
+    toolId: 'team',
     action: 'wait',
     kind: 'internal',
     inputSchema: z.object({ taskIds: str(2000) }).strict(),
@@ -399,6 +441,7 @@ PLATFORM_ADAPTERS.push(
         justification: clip(300),
         department: clip(60).optional(),
         role: clip(20).optional(),
+        reportsTo: clip(80).optional(),
       })
       .strict(),
     outputSchema: Out,
@@ -419,6 +462,7 @@ PLATFORM_ADAPTERS.push(
           justification: input['justification']!,
           department: input['department'] ?? '',
           role: input['role'] ?? '',
+          reportsTo: input['reportsTo'] ?? '',
           idempotencyKey: `inv:${ctx.invocationId}`,
           correlationId: ctx.correlationId,
           causationId: ctx.causationId,

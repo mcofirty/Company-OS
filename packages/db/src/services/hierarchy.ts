@@ -184,6 +184,107 @@ export async function assignToReport(
   return result;
 }
 
+/** Pôle RH : zone « rh » ou nom « Ressources humaines » / « RH ». */
+export function isHrDepartment(d: { roomId: string; name: string }): boolean {
+  return d.roomId === 'rh' || /ressources humaines|\brh\b|\bdrh\b/i.test(d.name);
+}
+
+/**
+ * Responsable du recrutement : manager actif du pôle RH qui possède le droit Équipe › Proposer
+ * (le plus haut placé d'abord). Null si l'entreprise n'en a pas.
+ */
+export async function hrLead(
+  tx: OrgTxContext['tx'],
+  orgId: string,
+): Promise<{ id: string; name: string } | null> {
+  const depts = await tx.department.findMany({ where: { orgId } });
+  const hr = depts.filter(isHrDepartment).map((d) => d.id);
+  if (hr.length === 0) return null;
+  const leads = await tx.agent.findMany({
+    where: {
+      orgId,
+      deletedAt: null,
+      status: 'active',
+      role: 'manager',
+      departmentId: { in: hr },
+    },
+    include: { grants: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  const ok = leads.filter((a) =>
+    a.grants.some((g) => g.toolId === 'team' && g.actions.includes('recruit')),
+  );
+  const inHr = new Set(ok.map((a) => a.id));
+  // Le plus haut placé : celui dont le manager n'est pas lui-même un recruteur RH.
+  const top = ok.find((a) => !a.managerId || !inHr.has(a.managerId)) ?? ok[0];
+  return top ? { id: top.id, name: top.name } : null;
+}
+
+/**
+ * Un manager demande un recrutement au pôle RH : une mission est confiée au responsable RH, qui
+ * prépare et propose le recrutement (validation humaine). Le demandeur peut attendre le résultat.
+ */
+export async function requestHire(
+  db: Db,
+  input: {
+    orgId: string;
+    requesterId: string;
+    position: string;
+    department: string;
+    details: string;
+    justification: string;
+    parentTaskId: string | null;
+    idempotencyKey: string;
+    causationId: string | null;
+  },
+) {
+  const { result } = await withOrgTx(db, input.orgId, new Date(), async (ctx) => {
+    const requester = await ctx.tx.agent.findFirst({
+      where: { id: input.requesterId, orgId: ctx.orgId, deletedAt: null },
+      include: { department: true },
+    });
+    if (!requester || requester.role !== 'manager') {
+      throw new DomainError('POLICY_DENIED', 'Seul un manager peut demander un recrutement');
+    }
+    const lead = await hrLead(ctx.tx, ctx.orgId);
+    if (!lead) {
+      throw new DomainError(
+        'NOT_FOUND',
+        'Aucun responsable RH (manager du pôle RH avec le droit « Proposer un nouvel agent ») : demande au dirigeant d’en nommer un',
+      );
+    }
+    if (lead.id === requester.id) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        'Vous êtes le responsable RH : proposez directement le recrutement (Équipe › Proposer)',
+      );
+    }
+    const position = input.position.trim().slice(0, 80) || 'Poste à définir';
+    const department = input.department.trim().slice(0, 60) || requester.department.name;
+    return createTaskInTx(ctx, {
+      kind: 'custom',
+      agentId: lead.id,
+      mission: {
+        title: `Recrutement demandé par ${requester.name} : ${position}`.slice(0, 120),
+        instructions: [
+          `${requester.name} (${requester.title}) demande un recrutement.`,
+          `Poste : ${position}`,
+          `Pôle : ${department}`,
+          `Besoin et missions : ${input.details.trim().slice(0, 2000)}`,
+          `Justification : ${input.justification.trim().slice(0, 400)}`,
+          '',
+          `Vérifie le besoin (état de l'entreprise, doublons), prépare la fiche de poste, puis propose le recrutement avec Équipe › Proposer un nouvel agent : pôle « ${department} », rattaché à « ${requester.name} » (champ reportsTo), outils strictement nécessaires. La décision finale revient au dirigeant humain. Résume ce que tu as proposé.`,
+        ].join('\n'),
+      },
+      requester: { kind: 'agent', id: requester.id },
+      ...(input.parentTaskId ? { parentTaskId: input.parentTaskId } : {}),
+      idempotencyKey: input.idempotencyKey,
+      causationId: input.causationId,
+    });
+  });
+  return result;
+}
+
 /**
  * Suppression d'un agent par un administrateur humain (suppression logique : l'historique reste).
  * Mission en cours : arrêtée (le worker s'arrête à sa prochaine étape). Tâches ouvertes : annulées. Subordonnés :
