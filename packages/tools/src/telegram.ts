@@ -43,7 +43,14 @@ export type TelegramChat = (input: {
   text: string;
 }) => Promise<{
   reply: string;
-  mission?: { title: string; instructions: string } | null;
+  mission?: {
+    title: string;
+    instructions: string;
+    /** Plafond de coût de la mission (micro-dollars) : estimation + marge. */
+    costCapMicros?: number;
+    /** Estimation lisible (jetons, coût, plafond), affichée avant le lancement. */
+    estimate?: string;
+  } | null;
   model?: string | null;
   costMicros?: number | null;
 }>;
@@ -216,12 +223,15 @@ export function createTelegramBridge(
               },
               requester: actor,
               idempotencyKey: key,
+              ...(answer.mission.costCapMicros
+                ? { costCapMicros: answer.mission.costCapMicros }
+                : {}),
             });
             await recordTelegramThread(db, { orgId: link.orgId, taskId: task.id, chatId });
             await send(
               token,
               chatId,
-              `🚀 Mission lancée : ${task.title}\nJe t’envoie le résultat ici.`,
+              `🚀 Mission lancée : ${task.title}${answer.mission.estimate ? `\n${answer.mission.estimate}` : ''}\nJe t’envoie le résultat ici.`,
             );
           } catch (e) {
             const msg = e instanceof DomainError ? e.message : 'erreur inattendue';

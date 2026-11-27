@@ -406,3 +406,11 @@ conversation. Le pont Telegram tourne dans le worker, seul processus qui détien
 (l'API ne fait que les réglages). Coût de chaque réponse imputé aux budgets de l'agent et de
 l'organisation (refus poli si le budget est épuisé) ; repli sur le mode mission si le modèle est
 indisponible.
+
+ADR-074 — **Estimation et plafond des missions lancées depuis Telegram.** Avant le lancement,
+le coût est estimé : niveau de modèle identique au routage du démarrage (`routeModel` ou modèle fixé
+par la version de l'agent), puis médiane des 10 dernières exécutions réussies de l'agent avec ce
+modèle (au moins 3), sinon estimation prudente (étapes probables selon le niveau, le rôle et la
+recherche web × jetons par étape). L'estimation (jetons, ≈ €) est annoncée ; le plafond de la
+mission (`tasks.cost_cap_micros`, déjà appliqué par la boucle d'agent) vaut estimation + 1 €
+(conversion affichée approximative : 1 € ≈ 1,08 $). Les budgets mensuels restent appliqués.

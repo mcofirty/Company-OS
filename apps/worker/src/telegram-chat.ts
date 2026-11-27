@@ -9,6 +9,7 @@ import {
 } from '@company-os/db';
 import { costMicros, type Pricing } from '@company-os/policies';
 import type { TelegramChat } from '@company-os/tools';
+import { estimateMission, eur } from './mission-estimate';
 
 /**
  * Réponse directe de l'agent sur Telegram : un appel au modèle léger (rapide, peu coûteux) avec
@@ -83,9 +84,22 @@ export function createTelegramChat(deps: {
     const reply = (m ? text.replace(m[0], '') : text).trim();
     const cost = costMicros(pricing, res.model, res.usage) ?? 0;
     await chargeChatCost(db, orgId, agentId, cost);
+    // Mission : estimation avant lancement, plafond = estimation + 1 €.
+    let mission: Awaited<ReturnType<TelegramChat>>['mission'] = null;
+    if (m) {
+      const title = m[1]!.trim();
+      const instructions = m[2]!.trim();
+      const e = await estimateMission(db, pricing, { orgId, agentId, title, instructions });
+      mission = {
+        title,
+        instructions,
+        costCapMicros: e.capMicros,
+        estimate: `💶 Estimation : ≈ ${e.tokens.toLocaleString('fr-FR')} tokens (${e.tierLabel}), ≈ ${eur(e.costMicros)} — ${e.basis}.\n🛑 Limite fixée : ${eur(e.capMicros)} (la mission s’arrête si elle la dépasse).`,
+      };
+    }
     return {
       reply: reply || (m ? 'Je m’en occupe.' : '…'),
-      mission: m ? { title: m[1]!.trim(), instructions: m[2]!.trim() } : null,
+      mission,
       model: res.model,
       costMicros: cost,
     };

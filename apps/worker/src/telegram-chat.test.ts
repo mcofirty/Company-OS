@@ -5,6 +5,7 @@ import { loadPricing, sealSecret } from '@company-os/policies';
 import { createTelegramBridge } from '@company-os/tools';
 import { resetAndSeed, testDb } from '../../../tests/setup/helpers';
 import { createTelegramChat } from './telegram-chat';
+import { CAP_MARGIN_MICROS } from './mission-estimate';
 
 /** Conversation directe : réponse en quelques secondes, mission seulement pour un vrai travail. */
 const KEY = Buffer.alloc(32, 3);
@@ -109,9 +110,15 @@ describe('Telegram — conversation directe', () => {
       'user',
     ]);
     expect(texts()).toContain('Je lance une veille complète.');
-    expect(texts().at(-1)).toContain('Mission lancée : Veille TikTok');
+    const launched = texts().at(-1)!;
+    expect(launched).toContain('Mission lancée : Veille TikTok');
+    // Estimation annoncée (jetons, coût) et plafond = estimation + 1 €.
+    expect(launched).toMatch(/Estimation : ≈ [\d\s\u202f]+ tokens/);
+    expect(launched).toContain('Limite fixée');
     const task = await db.task.findFirstOrThrow({ where: { orgId, agentId } });
     expect(task.title).toBe('Veille TikTok');
+    expect(task.costCapMicros).toBeGreaterThan(CAP_MARGIN_MICROS);
+    expect(task.costCapMicros! - CAP_MARGIN_MICROS).toBeLessThan(3_000_000);
     // Coût imputé au budget de l'agent.
     const budget = await db.budget.findFirstOrThrow({
       where: { orgId, scopeType: 'agent', scopeId: agentId },

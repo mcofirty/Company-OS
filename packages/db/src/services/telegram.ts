@@ -328,3 +328,50 @@ export async function telegramChatContext(db: Db, orgId: string, agentId: string
     ),
   };
 }
+
+/** Dernières exécutions réussies d'un agent avec un modèle donné (estimation du coût). */
+export async function recentRunCosts(
+  db: Db,
+  orgId: string,
+  agentId: string,
+  model: string,
+): Promise<{ tokens: number; costMicros: number }[]> {
+  const runs = await db.agentRun.findMany({
+    where: { orgId, agentId, model, status: 'succeeded', costMicros: { gt: 0 } },
+    orderBy: { endedAt: 'desc' },
+    take: 10,
+    select: { inputTokens: true, outputTokens: true, costMicros: true },
+  });
+  return runs.map((r) => ({ tokens: r.inputTokens + r.outputTokens, costMicros: r.costMicros }));
+}
+
+/** Éléments du routage d'une mission (niveau de modèle prévu au lancement). */
+export async function missionRoutingInputs(db: Db, orgId: string, agentId: string) {
+  const [agent, grants, budget] = await Promise.all([
+    db.agent.findFirst({
+      where: { id: agentId, orgId },
+      select: { role: true, activeVersion: true },
+    }),
+    db.agentToolGrant.findMany({ where: { agentId }, select: { toolId: true, actions: true } }),
+    db.budget.findFirst({ where: { orgId, scopeType: 'agent', scopeId: agentId } }),
+  ]);
+  const version = agent
+    ? await db.agentVersion.findUnique({
+        where: { agentId_version: { agentId, version: agent.activeVersion } },
+        select: { modelPolicy: true },
+      })
+    : null;
+  const policy = (version?.modelPolicy ?? {}) as { auto?: boolean; model?: string };
+  return {
+    role: agent?.role ?? 'specialist',
+    /** Optimisation automatique (sinon : modèle fixé par la version de l'agent). */
+    auto: policy.auto === true,
+    fixedModel: policy.model ?? null,
+    toolCount: grants.length,
+    webSearch: grants.some((g) => g.toolId === 'web' && g.actions.includes('search')),
+    budgetLeft:
+      budget && budget.limitMicros > 0
+        ? Math.max(0, 1 - budget.usedMicros / budget.limitMicros)
+        : null,
+  };
+}
