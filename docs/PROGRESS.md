@@ -782,3 +782,8 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm e2e && pnpm build
 - Validation visuelle en 1920x1080 non capturée.
 
 > Remplacé par la session M0-alignement + M1 ci-dessous (enveloppe d'événements, schéma et UI refaits selon les specs).
+
+### Session 24b — l'agent Telegram connaît ses outils
+- Problème : en conversation Telegram, l'agent répondait « je n'ai pas accès à tes mails » (le prompt de discussion ne listait pas ses outils).
+- Correctif : `telegramChatContext` renvoie les outils accordés (libellés FR), `hasGmail`, `mailConnected` ; le prompt les liste, donne l'état Gmail (relié / non relié / non accordé) et impose de lancer une MISSION plutôt que de refuser.
+- Tests : `apps/worker/src/telegram-chat.test.ts` (3/3), suite complète 219/219, typecheck + lint verts.

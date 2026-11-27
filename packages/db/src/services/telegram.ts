@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { toolAction, toolById } from '@company-os/contracts';
 import type { Db } from '../client';
 import { DomainError } from '../errors';
 
@@ -311,6 +312,14 @@ export async function telegramChatContext(db: Db, orgId: string, agentId: string
     take: 8,
     select: { title: true, status: true, agentId: true, resultSummary: true },
   });
+  // Outils de l'agent (lisibles) et état des connexions : il sait ce qu'une mission peut faire.
+  const grants = await db.agentToolGrant.findMany({ where: { agentId } });
+  const tools = grants.map((g) => {
+    const t = toolById(g.toolId);
+    const actions = g.actions.map((a) => toolAction(g.toolId, a)?.label ?? a).join(' ; ');
+    return `${t?.name ?? g.toolId} : ${actions}`;
+  });
+  const mailConnected = !!(await db.mailAccount.findUnique({ where: { orgId } }));
   return {
     agent: {
       name: agent.name,
@@ -318,6 +327,9 @@ export async function telegramChatContext(db: Db, orgId: string, agentId: string
       department: agent.department.name,
       role: agent.role,
     },
+    tools,
+    hasGmail: grants.some((g) => g.toolId === 'gmail'),
+    mailConnected,
     goal: version?.goal ?? null,
     instructions: version?.instructions ?? null,
     status: await telegramStatus(db, orgId),

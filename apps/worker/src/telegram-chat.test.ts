@@ -100,6 +100,10 @@ describe('Telegram — conversation directe', () => {
     // Identité de l'agent et état réel de l'entreprise dans le contexte, modèle léger.
     expect(provider.requests[0]!.system).toContain('Tu es Romain, Assistant personnel');
     expect(provider.requests[0]!.model).toBe('claude-haiku-5-5');
+    // Il connaît ses outils et l'état de Gmail (pour lancer une mission plutôt que refuser).
+    expect(provider.requests[0]!.system).toContain('Tes outils');
+    expect(provider.requests[0]!.system).toContain('Entreprise (cockpit)');
+    expect(provider.requests[0]!.system).toContain('Gmail : pas dans tes outils');
 
     say('fais une veille sur les artistes comparables');
     await bridge.tick();
