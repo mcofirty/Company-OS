@@ -183,16 +183,20 @@ describe('Telegram — conversation directe', () => {
     // Ni outil ni boîte : les deux étapes, sans appel au modèle.
     expect(provider.requests).toHaveLength(0);
     expect(texts().at(-1)).toContain('Réglages › Gmail');
-    expect(texts().at(-1)).toContain('coche Gmail');
+    expect(texts().at(-1)).toContain('bouton ci-dessous');
+    const offer = sent.filter((x) => x.method === 'sendMessage').at(-1)!;
+    expect(JSON.stringify(offer.body['reply_markup'])).toContain('gm:grant');
 
-    await db.agentToolGrant.create({
-      data: {
-        agentId,
-        toolId: 'gmail',
-        actions: ['list_inbox', 'read_email'],
-        grantedBy: DEV_ADMIN.id,
-      },
+    // Le dirigeant appuie sur « Donner Gmail » : droit ajouté, les autres conservés.
+    queue.push({
+      update_id: nextUpdate++,
+      callback_query: { id: 'cb1', data: 'gm:grant', message: { message_id: 5, chat: { id: 42 } } },
     });
+    await bridge.tick();
+    const grants = await db.agentToolGrant.findMany({ where: { agentId } });
+    expect(grants.map((g) => g.toolId).sort()).toEqual(['company', 'gmail']);
+    expect(grants.find((g) => g.toolId === 'gmail')!.actions).toContain('read_email');
+    expect(texts().at(-1)).toContain('Gmail ajouté');
     await saveMailAccount(db, {
       orgId,
       actorId: DEV_ADMIN.id,

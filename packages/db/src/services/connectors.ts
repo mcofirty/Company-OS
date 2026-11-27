@@ -466,6 +466,35 @@ export async function replaceAgentGrants(
   return result;
 }
 
+/**
+ * Ajoute un outil du catalogue à un agent sans toucher à ses autres droits (décision humaine,
+ * par exemple le bouton « Donner Gmail » de la conversation Telegram reliée par le dirigeant).
+ */
+export async function addAgentCatalogTool(
+  db: Db,
+  input: {
+    orgId: string;
+    actorId: string;
+    agentId: string;
+    toolId: string;
+    actions: string[];
+    validateCatalog: (
+      g: Record<string, string[]>,
+      allowDemoTools: boolean,
+      role: string,
+    ) => Record<string, string[]>;
+  },
+): Promise<Record<string, string[]>> {
+  const current = await db.agentToolGrant.findMany({
+    where: { agentId: input.agentId, agent: { orgId: input.orgId } },
+  });
+  const grants: Record<string, string[]> = Object.fromEntries(
+    current.map((g) => [g.toolId, g.actions]),
+  );
+  grants[input.toolId] = [...new Set([...(grants[input.toolId] ?? []), ...input.actions])];
+  return replaceAgentGrants(db, { ...input, grants });
+}
+
 export async function listConnectors(db: Db, orgId: string): Promise<ConnectorView[]> {
   const rows = await db.connector.findMany({
     where: { orgId, removedAt: null },

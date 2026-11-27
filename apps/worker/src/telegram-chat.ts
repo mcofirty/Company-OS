@@ -92,11 +92,12 @@ export function createTelegramChat(deps: {
             ? '• Dans le QG : Réglages › Gmail → relie ta boîte (adresse + mot de passe d’application Google).'
             : '',
           !ctx.hasGmail
-            ? `• Dans le QG : ouvre ma fiche (${ctx.agent.name}) › Outils → coche Gmail (Lister, Lire, Brouillon, et Envoyer si tu veux).`
+            ? `• Appuie sur le bouton ci-dessous pour me donner Gmail (ou dans le QG : ma fiche › Outils → coche Gmail).`
             : '',
         ].filter(Boolean);
         return {
           reply: `📭 Je n’ai pas encore accès à tes emails. Il reste ${steps.length === 1 ? 'une étape' : 'deux étapes'} :\n${steps.join('\n')}\nEnsuite redemande-moi : je lancerai une mission qui lit tes emails (aucun envoi sans ta validation).`,
+          offerGmail: !ctx.hasGmail,
         };
       }
       lastUser.content = `${lastUser.content}\n\n[Note du système : Gmail est relié et fait partie de tes outils. Pour lire, trier ou résumer des emails, lance une MISSION. Ne dis pas que tu n'y as pas accès, même si tu l'as dit plus tôt.]`;

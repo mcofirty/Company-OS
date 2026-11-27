@@ -6,7 +6,9 @@ import {
   decideApproval,
   DomainError,
   lastTelegramTask,
+  addAgentCatalogTool,
   linkTelegramChat,
+  validateGrants,
   markTelegramReplied,
   newTelegramApprovals,
   recordTelegramThread,
@@ -53,6 +55,8 @@ export type TelegramChat = (input: {
   } | null;
   model?: string | null;
   costMicros?: number | null;
+  /** Gmail absent des outils de l'agent : proposer le bouton « Donner Gmail » au dirigeant. */
+  offerGmail?: boolean;
 }>;
 
 export interface TelegramBridge {
@@ -234,7 +238,22 @@ export function createTelegramBridge(
           model: answer.model ?? null,
           costMicros: answer.costMicros ?? null,
         });
-        if (answer.reply.trim()) await send(token, chatId, answer.reply);
+        if (answer.reply.trim()) {
+          await send(
+            token,
+            chatId,
+            answer.reply,
+            answer.offerGmail
+              ? {
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '✅ Donner Gmail à cet agent', callback_data: 'gm:grant' }],
+                    ],
+                  },
+                }
+              : {},
+          );
+        }
         if (answer.mission) {
           try {
             const { task } = await createTask(db, {
@@ -315,6 +334,35 @@ export function createTelegramBridge(
   ): Promise<void> => {
     const q = u.callback_query!;
     const chatId = q.message ? String(q.message.chat.id) : '';
+    if (q.data === 'gm:grant' && chatId === link.chatId) {
+      // Décision du dirigeant (conversation reliée par code) : l'agent ne s'accorde rien lui-même.
+      try {
+        await addAgentCatalogTool(db, {
+          orgId: link.orgId,
+          actorId: link.updatedBy.replace(/^user:/, ''),
+          agentId: link.agentId,
+          toolId: 'gmail',
+          actions: ['list_inbox', 'read_email', 'draft_email', 'send_email'],
+          validateCatalog: (g, allowDemoTools, role) => validateGrants(g, { allowDemoTools, role }),
+        });
+        await call(token, 'answerCallbackQuery', {
+          callback_query_id: q.id,
+          text: '✅ Gmail ajouté',
+        });
+        await send(
+          token,
+          chatId,
+          '✅ Gmail ajouté à mes outils (lister, lire, brouillon ; chaque envoi te sera demandé avant de partir). Redemande-moi ce que tu veux faire avec tes emails.',
+        );
+      } catch (e) {
+        const msg = e instanceof DomainError ? e.message : 'erreur';
+        await call(token, 'answerCallbackQuery', {
+          callback_query_id: q.id,
+          text: msg.slice(0, 180),
+        });
+      }
+      return;
+    }
     const m = /^ap:([0-9a-f-]{36}):(a|r)$/.exec(q.data ?? '');
     if (!m || chatId !== link.chatId) {
       await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: 'Action refusée' });
