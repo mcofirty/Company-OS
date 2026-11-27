@@ -18,6 +18,9 @@ import { estimateMission, eur } from './mission-estimate';
  * lancée (outils, budget, validations habituels). Coût imputé aux budgets de l'agent et de l'org.
  */
 const MISSION_LINE = /^\s*MISSION\s*:\s*(.+?)\s*\|\s*([\s\S]+?)\s*$/im;
+/** Demande qui touche aux emails : l'état réel de Gmail est vérifié sans laisser le modèle deviner. */
+const MAIL_INTENT =
+  /(e-?mails?|\bmails?\b|courriels?|gmail|messagerie|bo[iî]te de r[ée]ception|inbox)/i;
 
 export function createTelegramChat(deps: {
   db: Db;
@@ -74,6 +77,30 @@ export function createTelegramChat(deps: {
     }
     while (messages[0] && messages[0].role !== 'user') messages.shift();
     if (messages.length === 0) throw new Error('conversation vide');
+
+    // Emails : réponse exacte si Gmail n'est pas prêt (sans appel au modèle), sinon rappel explicite
+    // pour qu'il lance une mission même s'il a refusé plus tôt dans la conversation.
+    const lastUser = messages[messages.length - 1]!;
+    if (
+      lastUser.role === 'user' &&
+      typeof lastUser.content === 'string' &&
+      MAIL_INTENT.test(lastUser.content)
+    ) {
+      if (!ctx.hasGmail || !ctx.mailConnected) {
+        const steps = [
+          !ctx.mailConnected
+            ? '• Dans le QG : Réglages › Gmail → relie ta boîte (adresse + mot de passe d’application Google).'
+            : '',
+          !ctx.hasGmail
+            ? `• Dans le QG : ouvre ma fiche (${ctx.agent.name}) › Outils → coche Gmail (Lister, Lire, Brouillon, et Envoyer si tu veux).`
+            : '',
+        ].filter(Boolean);
+        return {
+          reply: `📭 Je n’ai pas encore accès à tes emails. Il reste ${steps.length === 1 ? 'une étape' : 'deux étapes'} :\n${steps.join('\n')}\nEnsuite redemande-moi : je lancerai une mission qui lit tes emails (aucun envoi sans ta validation).`,
+        };
+      }
+      lastUser.content = `${lastUser.content}\n\n[Note du système : Gmail est relié et fait partie de tes outils. Pour lire, trier ou résumer des emails, lance une MISSION. Ne dis pas que tu n'y as pas accès, même si tu l'as dit plus tôt.]`;
+    }
 
     // Réponse complète : si le modèle s'arrête faute de place, il continue là où il s'était arrêté.
     let text = '';

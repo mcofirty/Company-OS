@@ -787,3 +787,4 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm e2e && pnpm build
 - Problème : en conversation Telegram, l'agent répondait « je n'ai pas accès à tes mails » (le prompt de discussion ne listait pas ses outils).
 - Correctif : `telegramChatContext` renvoie les outils accordés (libellés FR), `hasGmail`, `mailConnected` ; le prompt les liste, donne l'état Gmail (relié / non relié / non accordé) et impose de lancer une MISSION plutôt que de refuser.
 - Tests : `apps/worker/src/telegram-chat.test.ts` (3/3), suite complète 219/219, typecheck + lint verts.
+- Suite : toute demande qui parle d'emails vérifie l'état réel de Gmail. Si l'outil n'est pas coché ou la boîte pas reliée, réponse exacte sans appel au modèle (les étapes à faire). Si Gmail est prêt, un rappel explicite est ajouté au message pour qu'il lance une mission même après un refus plus tôt dans le fil. Test ajouté (4/4), suite 220/220.

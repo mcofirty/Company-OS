@@ -1,6 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { MockProvider } from '@company-os/agents';
-import { createAgentByAdmin, DEV_ADMIN, initLiveOrg, saveTelegram } from '@company-os/db';
+import {
+  createAgentByAdmin,
+  DEV_ADMIN,
+  initLiveOrg,
+  saveMailAccount,
+  saveTelegram,
+} from '@company-os/db';
 import { loadPricing, sealSecret } from '@company-os/policies';
 import { createTelegramBridge } from '@company-os/tools';
 import { resetAndSeed, testDb } from '../../../tests/setup/helpers';
@@ -153,6 +159,52 @@ describe('Telegram — conversation directe', () => {
     const all = parts.join(' ');
     expect(all).toContain('Première partie.');
     expect(all.trim().endsWith('Seconde partie.')).toBe(true);
+  });
+
+  it('emails : dit exactement quoi activer, puis lance une mission une fois Gmail prêt', async () => {
+    const provider = new MockProvider([
+      () => ({
+        content: [
+          {
+            type: 'text',
+            text: 'Je regarde tes emails.\nMISSION: Tri des emails | Lister les non lus et résumer les importants.',
+          },
+        ],
+      }),
+    ]);
+    const bridge = createTelegramBridge(db, {
+      secretKey: KEY,
+      log: () => undefined,
+      fetchImpl: fakeTelegram,
+      chat: createTelegramChat({ db, provider, pricing: loadPricing() }),
+    });
+    say('trie mes mails non lus');
+    await bridge.tick();
+    // Ni outil ni boîte : les deux étapes, sans appel au modèle.
+    expect(provider.requests).toHaveLength(0);
+    expect(texts().at(-1)).toContain('Réglages › Gmail');
+    expect(texts().at(-1)).toContain('coche Gmail');
+
+    await db.agentToolGrant.create({
+      data: {
+        agentId,
+        toolId: 'gmail',
+        actions: ['list_inbox', 'read_email'],
+        grantedBy: DEV_ADMIN.id,
+      },
+    });
+    await saveMailAccount(db, {
+      orgId,
+      actorId: DEV_ADMIN.id,
+      email: 'moi@gmail.com',
+      passwordSealed: sealSecret('abcdabcdabcdabcd', KEY),
+    });
+    say('trie mes mails non lus');
+    await bridge.tick();
+    // Gmail prêt : rappel explicite au modèle, qui lance la mission.
+    expect(JSON.stringify(provider.requests[0]!.messages.at(-1))).toContain('Gmail est relié');
+    expect(provider.requests[0]!.system).toContain('Gmail : relié');
+    expect(texts().at(-1)).toContain('Mission lancée : Tri des emails');
   });
 
   it('sans modèle disponible : repli sur une mission', async () => {
