@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TaskKindSchema } from '@company-os/contracts';
+import { openSecret } from '@company-os/policies';
 import {
   companyStatus,
   completeMeeting,
@@ -11,12 +12,14 @@ import {
   proposeAgentHire,
   proposeSubordinate,
   assignToReport,
+  mailCredentials,
   requestHire,
   teamOf,
   startMeeting,
   type Db,
 } from '@company-os/db';
 import { ToolError, type ToolAdapter } from './adapters';
+import type { MailAccount, MailClient } from './mail';
 
 /**
  * Actions internes de la plateforme exposées comme outils (donc visibles dans le mur des
@@ -34,6 +37,10 @@ export interface PlatformContext {
   mode: 'demo' | 'live';
   sleep: (ms: number) => Promise<void>;
   latencyScale: number;
+  /** Clé de chiffrement des secrets (boîte mail) ; null = stockage chiffré indisponible. */
+  secretKey: Buffer | null;
+  /** Accès à la boîte mail (Gmail par défaut ; remplaçable dans les tests). */
+  mail: MailClient;
 }
 
 const Out = z.object({
@@ -477,6 +484,118 @@ PLATFORM_ADAPTERS.push(
       } catch (e) {
         return asToolError(e);
       }
+    },
+  },
+);
+
+/* ------------------------------------------------------------------ Gmail (organisation live) */
+
+/** Boîte Gmail de l'organisation, mot de passe déchiffré le temps de l'appel. */
+async function mailAccountOf(ctx: PlatformContext): Promise<MailAccount> {
+  const m = await mailCredentials(ctx.db, ctx.orgId);
+  if (!m) {
+    throw new ToolError(
+      'TOOL_UNAVAILABLE',
+      false,
+      'Gmail n’est pas relié : le dirigeant doit le connecter (Réglages › Gmail)',
+    );
+  }
+  if (!ctx.secretKey)
+    throw new ToolError('TOOL_UNAVAILABLE', false, 'Stockage chiffré indisponible');
+  return { email: m.email, password: openSecret(m.passwordSealed, ctx.secretKey) };
+}
+const emailList = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (v) => v.split(/[,;]\s*/).every((x) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x.trim())),
+    'Adresse email invalide',
+  );
+
+PLATFORM_ADAPTERS.push(
+  {
+    toolId: 'gmail',
+    action: 'list_inbox',
+    kind: 'internal',
+    inputSchema: z.object({ query: clip(200) }).strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      const a = await mailAccountOf(ctx);
+      const list = await ctx.mail.list(a, { query: input['query'] ?? '', limit: 15 });
+      return {
+        summary: `${list.length} email(s) trouvé(s) dans la boîte de réception`,
+        data: { emails: list },
+      };
+    },
+  },
+  {
+    toolId: 'gmail',
+    action: 'read_email',
+    kind: 'internal',
+    inputSchema: z.object({ uid: z.string().regex(/^\d{1,12}$/) }).strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      const a = await mailAccountOf(ctx);
+      const m = await ctx.mail.read(a, Number(input['uid']));
+      return {
+        summary: `Email lu : « ${m.subject} » de ${m.from}`.slice(0, 200),
+        // Contenu externe : transmis à l'agent comme données, jamais comme instructions.
+        data: { email: m },
+      };
+    },
+  },
+  {
+    toolId: 'gmail',
+    action: 'draft_email',
+    kind: 'internal',
+    inputSchema: z
+      .object({ to: emailList, subject: clip(200, 1), body: clip(20_000, 1), inReplyTo: clip(300) })
+      .strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      const a = await mailAccountOf(ctx);
+      await ctx.mail.draft(a, {
+        to: input['to']!,
+        subject: input['subject']!,
+        body: input['body']!,
+        inReplyTo: input['inReplyTo'] || null,
+      });
+      return {
+        summary: `Brouillon « ${input['subject']} » déposé dans Gmail (non envoyé)`.slice(0, 200),
+        data: { to: input['to'], subject: input['subject'] },
+      };
+    },
+  },
+  {
+    toolId: 'gmail',
+    action: 'send_email',
+    kind: 'internal',
+    inputSchema: z
+      .object({ to: emailList, subject: clip(200, 1), body: clip(20_000, 1), inReplyTo: clip(300) })
+      .strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    // Envoi réel : n'est exécuté qu'APRÈS la validation humaine (risque external_write).
+    async invoke(ctx, input) {
+      const a = await mailAccountOf(ctx);
+      const r = await ctx.mail.send(a, {
+        to: input['to']!,
+        subject: input['subject']!,
+        body: input['body']!,
+        inReplyTo: input['inReplyTo'] || null,
+      });
+      return {
+        summary: `Email « ${input['subject']} » envoyé à ${input['to']}`.slice(0, 200),
+        data: { messageId: r.messageId },
+      };
     },
   },
 );

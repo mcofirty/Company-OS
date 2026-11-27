@@ -6,6 +6,9 @@ Pour chaque changement : horodatage UTC, commit (si disponible), tâches termin�
 ## Session 2026-11-27 (24) — Telegram, délégation des recrutements, droits lisibles
 
 ### Réalisé
+- Gmail natif gratuit (ADR-075) : Réglages › Gmail (adresse + mot de passe d'application),
+  outil « Gmail » (lister, lire, brouillon, envoyer après validation) ; migration
+  `20261129090000_mail_accounts`. Estimation + plafond des missions Telegram (ADR-074).
 - Telegram : conversation directe (ADR-073) — réponse en quelques secondes (indicateur « écrit… »),
   mission lancée seulement pour un vrai travail ; pont déplacé dans le worker ; migration
   `20261128090000_telegram_chat`.
@@ -18,7 +21,7 @@ Pour chaque changement : horodatage UTC, commit (si disponible), tâches termin�
   actions des connecteurs traduites en français ; refus expliqués aux agents.
 
 ### Tests (exécutés le 2026-11-27)
-- `pnpm lint && pnpm typecheck` : OK. `pnpm test` : 214/214 (dont conversation directe ; telegram : liaison, bot privé,
+- `pnpm lint && pnpm typecheck` : OK. `pnpm test` : 218/218 (dont Gmail : lecture, brouillon, envoi après validation, réglages ; conversation directe ; telegram : liaison, bot privé,
   mission, réponse, suite, validation par bouton ; délégation DG → DRH).
 - e2e ciblés (hq, mobile, live, connecteurs, cockpit-v2) : OK après la refonte des droits.
 

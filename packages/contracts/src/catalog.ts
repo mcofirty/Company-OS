@@ -382,6 +382,66 @@ TOOL_CATALOG.push(
     ],
   },
   {
+    id: 'gmail',
+    name: 'Gmail',
+    code: 'GML',
+    category: 'communication',
+    color: '#EA4335',
+    availability: 'live',
+    actions: [
+      {
+        action: 'list_inbox',
+        kind: 'read',
+        risk: 'read',
+        label: 'Lister les emails reçus (récents, non lus ou recherche Gmail)',
+        input: {
+          field: 'query',
+          description:
+            '« tout », « non lus » ou une recherche Gmail (ex. from:client@exemple.fr newer_than:7d)',
+        },
+      },
+      {
+        action: 'read_email',
+        kind: 'read',
+        risk: 'read',
+        label: 'Lire un email reçu (il reste non lu dans Gmail)',
+        input: { field: 'uid', description: 'Numéro (uid) de l’email, donné par la liste' },
+      },
+      {
+        action: 'draft_email',
+        kind: 'write',
+        risk: 'internal_write',
+        label: 'Préparer un brouillon dans Gmail (rien n’est envoyé)',
+        input: { field: 'to', description: 'Destinataire(s), séparés par des virgules' },
+        moreInputs: [
+          { field: 'subject', description: 'Objet' },
+          { field: 'body', description: 'Texte de l’email' },
+          {
+            field: 'inReplyTo',
+            description:
+              'Pour une réponse : identifiant (messageId) de l’email d’origine, sinon vide',
+          },
+        ],
+      },
+      {
+        action: 'send_email',
+        kind: 'write',
+        risk: 'external_write',
+        label: 'Envoyer un email depuis Gmail (après validation humaine)',
+        input: { field: 'to', description: 'Destinataire(s), séparés par des virgules' },
+        moreInputs: [
+          { field: 'subject', description: 'Objet' },
+          { field: 'body', description: 'Texte de l’email' },
+          {
+            field: 'inReplyTo',
+            description:
+              'Pour une réponse : identifiant (messageId) de l’email d’origine, sinon vide',
+          },
+        ],
+      },
+    ],
+  },
+  {
     id: 'library',
     name: 'Bibliothèque',
     code: 'LIB',

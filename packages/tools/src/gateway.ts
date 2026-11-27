@@ -17,12 +17,13 @@ import {
   startInvocation,
   type Db,
 } from '@company-os/db';
-import { redactJson, redactText, withSpan } from '@company-os/policies';
+import { redactJson, redactSecrets, redactText, withSpan } from '@company-os/policies';
 import { z } from 'zod';
 import { findAdapter, ToolError, type ToolAdapter } from './adapters';
 import { callMcpTool } from './mcp';
 import { buildConnectorEndpoint } from './endpoint';
 import { findPlatformAdapter } from './platform';
+import { gmailClient, type MailClient } from './mail';
 
 export interface GatewayOptions {
   /** Facteur appliqué aux latences simulées (0 en test). */
@@ -33,6 +34,8 @@ export interface GatewayOptions {
   now?: () => Date;
   /** Clé de déchiffrement des jetons de connecteurs (CONNECTOR_SECRET_KEY). */
   connectorKey?: Buffer | null;
+  /** Accès aux boîtes mail (Gmail par défaut). */
+  mailClient?: MailClient;
   /** Autorise les serveurs MCP en http:// ou sur réseau privé (tests, réseau interne voulu). */
   allowPrivateNetwork?: boolean;
 }
@@ -45,11 +48,18 @@ const McpOutput = z.object({
 type McpOutput = z.infer<typeof McpOutput>;
 
 /** Prévisualisation sûre (validation humaine) : valeurs rédigées, aplaties et tronquées. */
+/**
+ * Aperçu d'une action à valider : l'humain doit voir ce qu'il approuve (destinataire, texte
+ * complet d'un email…). Seuls les secrets sont masqués ; le corps reste lisible (2 000 car.).
+ */
 const previewOf = (input: Record<string, unknown>): Record<string, string> =>
   Object.fromEntries(
-    Object.entries(redactJson(input))
+    Object.entries(input)
       .slice(0, 20)
-      .map(([k, v]) => [k, (typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 300)]),
+      .map(([k, v]) => {
+        const text = redactSecrets(typeof v === 'string' ? v : JSON.stringify(v));
+        return [k, text.slice(0, k === 'body' || k === 'content' || k === 'text' ? 2000 : 300)];
+      }),
   );
 /** Entrée stockée dans le journal : primitives seulement (objets sérialisés, tronqués). */
 const storedInput = (input: Record<string, unknown>) =>
@@ -115,6 +125,7 @@ export class ToolGateway {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => Date;
   private readonly connectorKey: Buffer | null;
+  private readonly mail: MailClient;
   private readonly allowPrivateNetwork: boolean;
 
   constructor(
@@ -127,6 +138,7 @@ export class ToolGateway {
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.now = opts.now ?? (() => new Date());
     this.connectorKey = opts.connectorKey ?? null;
+    this.mail = opts.mailClient ?? gmailClient;
     this.allowPrivateNetwork = opts.allowPrivateNetwork ?? false;
   }
 
@@ -350,6 +362,8 @@ export class ToolGateway {
                   mode: org.mode,
                   sleep: this.sleep,
                   latencyScale: this.scale,
+                  secretKey: this.connectorKey,
+                  mail: this.mail,
                 },
                 parsed.data as Record<string, string>,
               )

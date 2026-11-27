@@ -32,7 +32,7 @@ export type AppConnect =
   | { kind: 'mcp-url'; urlLabel: string; urlHelp: string; docs: string; example: string }
   | { kind: 'via'; gateways: ('zapier' | 'make' | 'n8n')[]; hint: string }
   /** Canal intégré au QG (réglé dans Réglages), sans passerelle. */
-  | { kind: 'channel'; settings: 'telegram'; hint: string }
+  | { kind: 'channel'; settings: 'telegram' | 'gmail'; hint: string }
   | { kind: 'custom' };
 
 export interface AppPreset {
@@ -238,15 +238,23 @@ export const APP_CATALOG: AppPreset[] = [
     },
   },
   // ---------- Applications via passerelle ----------
-  via(
-    'gmail',
-    'Gmail',
-    'communication',
-    '#EA4335',
-    'Lire, trier, rédiger et envoyer des emails.',
-    ['gmail'],
-    'siGmail',
-  ),
+  {
+    ...via(
+      'gmail',
+      'Gmail',
+      'communication',
+      '#EA4335',
+      'Lire, trier, rédiger et envoyer des emails.',
+      ['gmail'],
+      'siGmail',
+    ),
+    connect: {
+      kind: 'channel',
+      settings: 'gmail',
+      hint: 'Connexion directe et gratuite (mot de passe d’application Google) : tes agents lisent tes emails, préparent des brouillons et envoient après ta validation. Aucune passerelle nécessaire.',
+    },
+  },
+
   via(
     'whatsapp',
     'WhatsApp',
@@ -487,7 +495,7 @@ export function appOfToolName(name: string): AppPreset | undefined {
   const n = name.toLowerCase();
   return APP_CATALOG.find(
     (a) =>
-      a.connect.kind === 'via' &&
+      (a.connect.kind === 'via' || a.connect.kind === 'channel') &&
       (a.aliases ?? []).some(
         (al) => n.startsWith(al) || n.includes(`_${al}`) || n.includes(`${al}_`),
       ),

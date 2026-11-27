@@ -331,5 +331,6 @@ export const TOOL_PURPOSE: Record<string, string> = {
   company: 'Voir l’état réel de l’entreprise : agents, missions, blocages et coûts.',
   library: 'Produire et relire les documents de l’entreprise (rapports, notes, fiches).',
   web: 'Chercher sur Internet et lire des pages web (chaque recherche coûte environ 0,01 $).',
+  gmail: 'Lire tes emails, préparer des brouillons et envoyer (chaque envoi attend ta validation).',
   team: 'Piloter une équipe : voir ses subordonnés, leur confier des missions, recruter (avec ta validation).',
 };

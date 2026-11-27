@@ -748,3 +748,16 @@ model TelegramMessage {
   @@index([orgId, chatId, createdAt])
   @@map("telegram_messages")
 }
+
+/// Boîte mail reliée (Gmail via mot de passe d'application : IMAP pour lire, SMTP pour envoyer).
+model MailAccount {
+  orgId          String   @id @map("org_id") @db.Uuid
+  provider       String   @default("gmail")
+  email          String
+  /// Mot de passe d'application, chiffré (AES-256-GCM). Jamais renvoyé ni journalisé.
+  passwordSealed String   @map("password_sealed")
+  updatedBy      String   @map("updated_by")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("mail_accounts")
+}

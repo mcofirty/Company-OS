@@ -414,3 +414,13 @@ modèle (au moins 3), sinon estimation prudente (étapes probables selon le nive
 recherche web × jetons par étape). L'estimation (jetons, ≈ €) est annoncée ; le plafond de la
 mission (`tasks.cost_cap_micros`, déjà appliqué par la boucle d'agent) vaut estimation + 1 €
 (conversion affichée approximative : 1 € ≈ 1,08 $). Les budgets mensuels restent appliqués.
+
+ADR-075 — **Gmail natif (gratuit) par mot de passe d'application.** Outil intégré `gmail` (live) :
+lister / lire (IMAP imap.gmail.com, boîte ouverte en lecture seule : l'email reste non lu),
+brouillon (dépôt IMAP dans le dossier Brouillons, rien n'est envoyé) et envoi (SMTP smtp.gmail.com,
+risque `external_write` : exécuté seulement après validation humaine). Identifiants dans
+`mail_accounts` (mot de passe d'application chiffré, connexion vérifiée avant enregistrement, jamais
+renvoyé ni journalisé), déchiffré par la passerelle le temps d'un appel. Contenu des emails
+transmis à l'agent comme données. L'aperçu d'une action à valider ne masque plus que les secrets
+(destinataire et texte complet visibles : l'humain doit voir ce qu'il approuve). La tuile Gmail du
+catalogue ouvre Réglages › Gmail ; les passerelles restent possibles.

@@ -190,7 +190,7 @@ function ConnectDialog({
               }}
               data-testid="open-channel-settings"
             >
-              Ouvrir Réglages › Telegram
+              Ouvrir Réglages › {c.settings === 'gmail' ? 'Gmail' : 'Telegram'}
             </button>
           </>
         )}

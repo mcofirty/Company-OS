@@ -11,6 +11,7 @@ import { ServerSettings } from './ServerSettings';
 import { CostsPanel } from './AgentOps';
 import { HqCustomize } from './HqCustomize';
 import { TelegramSettings } from './TelegramSettings';
+import { GmailSettings } from './GmailSettings';
 
 type NotifyEvent = 'approval' | 'completed' | 'failed' | 'schedule' | 'daily';
 interface NotificationView {
@@ -57,6 +58,7 @@ export function SettingsPage({
       ? ([
           ['notifications', 'Notifications'],
           ['telegram', 'Telegram'],
+          ['gmail', 'Gmail'],
         ] as [SettingsSection, string][])
       : []),
     ['budgets', 'Budgets'],
@@ -99,6 +101,7 @@ export function SettingsPage({
         )}
         {current === 'notifications' && <NotificationsSettings toast={toast} />}
         {current === 'telegram' && <TelegramSettings world={world} toast={toast} />}
+        {current === 'gmail' && <GmailSettings toast={toast} />}
         {current === 'budgets' && <BudgetsSettings world={world} toast={toast} />}
         {current === 'appearance' && (
           <>
