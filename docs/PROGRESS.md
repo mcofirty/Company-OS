@@ -3,6 +3,26 @@
 ## Convention de mise à jour
 Pour chaque changement : horodatage UTC, commit (si disponible), tâches terminées, commandes et résultats exacts, écarts connus, prochaine action.
 
+## Session 2026-11-27 (24) — Telegram, délégation des recrutements, droits lisibles
+
+### Réalisé
+- Canal Telegram (ADR-072) : Réglages › Telegram (jeton @BotFather, agent qui répond, code de
+  liaison) ; messages → missions / suites ; réponses automatiques ; validations par boutons ;
+  `/statut`, `/nouveau`, `/aide`. Migration `20261127090000_telegram`.
+- Recrutements : le DG demande (`request_hire`), la RH recrute pour toute l'entreprise et rattache
+  au demandeur.
+- Droits des agents : éditeur repensé (blocs par outil, Consulter / Agir, badges, recherche) et
+  actions des connecteurs traduites en français ; refus expliqués aux agents.
+
+### Tests (exécutés le 2026-11-27)
+- `pnpm lint && pnpm typecheck` : OK. `pnpm test` : 212/212 (dont telegram : liaison, bot privé,
+  mission, réponse, suite, validation par bouton ; délégation DG → DRH).
+- e2e ciblés (hq, mobile, live, connecteurs, cockpit-v2) : OK après la refonte des droits.
+
+### Prochaine tâche
+- Déployer (`cd /opt/company-os && git pull && bash infra/deploy/update.sh`), créer le bot
+  Telegram et le relier depuis Réglages › Telegram.
+
 ## Session 2026-11-27 (23) — Cockpit téléphone, recrutement par l'assistant, performances 3D
 
 ### Réalisé

@@ -698,3 +698,37 @@ model MissionChain {
   @@index([orgId, status])
   @@map("mission_chains")
 }
+
+/// Canal Telegram : un bot (jeton chiffré) relié à UNE conversation (celle qui a envoyé le code).
+model TelegramLink {
+  orgId          String    @id @map("org_id") @db.Uuid
+  /// Jeton du bot (@BotFather), chiffré (AES-256-GCM). Jamais renvoyé ni journalisé.
+  tokenSealed    String    @map("token_sealed")
+  botName        String?   @map("bot_name")
+  /// Agent qui reçoit les messages.
+  agentId        String?   @map("agent_id")
+  /// Conversation autorisée (fixée par le premier message contenant le code).
+  chatId         String?   @map("chat_id")
+  linkCode       String    @map("link_code")
+  /// Dernier update_id traité (getUpdates).
+  updateOffset   BigInt    @default(0) @map("update_offset")
+  enabled        Boolean   @default(true)
+  /// Validations demandées après cette date : envoyées dans Telegram.
+  lastApprovalAt DateTime  @default(now()) @map("last_approval_at") @db.Timestamptz(3)
+  updatedBy      String    @map("updated_by")
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("telegram_links")
+}
+
+/// Mission créée depuis Telegram : la réponse est renvoyée dans la conversation une fois terminée.
+model TelegramThread {
+  taskId    String    @id @map("task_id") @db.Uuid
+  orgId     String    @map("org_id") @db.Uuid
+  chatId    String    @map("chat_id")
+  repliedAt DateTime? @map("replied_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([orgId, repliedAt])
+  @@map("telegram_threads")
+}

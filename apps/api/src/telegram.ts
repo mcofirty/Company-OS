@@ -1,0 +1,298 @@
+import {
+  activeTelegramLinks,
+  createFollowUp,
+  createTask,
+  decideApproval,
+  DomainError,
+  lastTelegramTask,
+  linkTelegramChat,
+  markTelegramReplied,
+  newTelegramApprovals,
+  recordTelegramThread,
+  setTelegramOffset,
+  telegramRepliesDue,
+  telegramStatus,
+  type Db,
+} from '@company-os/db';
+import { openSecret } from '@company-os/policies';
+import type { ApprovalSignaler } from './routes/v1';
+
+/**
+ * Pont Telegram (sans adresse publique : interrogation getUpdates toutes les quelques secondes).
+ * - Message de la conversation reliée -> mission (ou suite de la dernière mission) pour l'agent choisi.
+ * - Mission terminée -> réponse dans la conversation.
+ * - Validation demandée -> message avec boutons « Valider / Refuser » (décision au nom de
+ *   l'administrateur qui a configuré le canal, comme les boutons de notification).
+ * Seule la conversation reliée par le code est écoutée ; le jeton n'apparaît jamais dans les logs.
+ */
+export interface TelegramBridge {
+  tick(): Promise<void>;
+  /** Appel direct de l'API Telegram (vérification du jeton, message de test). */
+  call(token: string, method: string, body: Record<string, unknown>): Promise<unknown>;
+}
+
+interface Update {
+  update_id: number;
+  message?: { chat: { id: number | string }; text?: string };
+  callback_query?: {
+    id: string;
+    data?: string;
+    message?: { chat: { id: number | string }; message_id: number; text?: string };
+  };
+}
+
+const HELP = [
+  'Écris simplement ta demande : je la transmets à ton agent et je te réponds ici quand c’est fait.',
+  '',
+  '/statut — état de l’entreprise',
+  '/nouveau — repartir sur une nouvelle mission (sinon, ton message continue la précédente)',
+  '/aide — cette aide',
+].join('\n');
+/** Au-delà, un message lance une nouvelle mission plutôt qu'une suite. */
+const THREAD_WINDOW_MS = 2 * 3600_000;
+
+export function createTelegramBridge(
+  db: Db,
+  cfg: {
+    secretKey: Buffer | null;
+    log: (msg: string, extra?: Record<string, unknown>) => void;
+    fetchImpl?: typeof fetch;
+    signalApproval?: ApprovalSignaler;
+  },
+): TelegramBridge {
+  const doFetch = cfg.fetchImpl ?? fetch;
+  /** Conversations qui ont demandé « /nouveau » : prochain message = nouvelle mission. */
+  const fresh = new Set<string>();
+
+  const call = async (
+    token: string,
+    method: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown> => {
+    const res = await doFetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: unknown;
+      description?: string;
+    } | null;
+    if (!res.ok || !json?.ok) {
+      throw new Error(`Telegram ${method} : ${json?.description ?? res.status}`.slice(0, 160));
+    }
+    return json.result;
+  };
+
+  const send = (
+    token: string,
+    chatId: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<unknown> =>
+    call(token, 'sendMessage', {
+      chat_id: chatId,
+      text: text.slice(0, 4000),
+      disable_web_page_preview: true,
+      ...extra,
+    });
+
+  const handleMessage = async (
+    link: Awaited<ReturnType<typeof activeTelegramLinks>>[number],
+    token: string,
+    u: Update,
+  ): Promise<void> => {
+    const chatId = String(u.message!.chat.id);
+    const text = (u.message!.text ?? '').trim();
+    if (!text) return;
+    // Liaison : seul le premier message contenant le code relie la conversation.
+    if (!link.chatId) {
+      const sent = text.replace(/^\/start\s*/i, '');
+      if (sent && (await linkTelegramChat(db, link.orgId, chatId, sent))) {
+        link.chatId = chatId;
+        await send(token, chatId, `✅ Conversation reliée à ton QG.\n\n${HELP}`);
+      } else {
+        await send(token, chatId, 'Envoie le code affiché dans le QG (Réglages › Telegram).');
+      }
+      return;
+    }
+    if (chatId !== link.chatId) {
+      await send(token, chatId, 'Ce bot est privé.');
+      return;
+    }
+    const cmd = text.toLowerCase();
+    if (cmd === '/aide' || cmd === '/help' || cmd === '/start') {
+      await send(token, chatId, HELP);
+      return;
+    }
+    if (cmd === '/statut' || cmd === '/status') {
+      await send(token, chatId, await telegramStatus(db, link.orgId));
+      return;
+    }
+    if (cmd === '/nouveau' || cmd === '/new') {
+      fresh.add(chatId);
+      await send(token, chatId, 'D’accord : ton prochain message lancera une nouvelle mission.');
+      return;
+    }
+    if (!link.agentId) {
+      await send(
+        token,
+        chatId,
+        'Choisis d’abord l’agent qui te répond (QG › Réglages › Telegram).',
+      );
+      return;
+    }
+    const actor = { kind: 'user' as const, id: link.updatedBy.replace(/^user:/, '') };
+    const key = `tg:${link.orgId}:${u.update_id}`;
+    try {
+      // Suite de la dernière mission terminée (récente) : l'agent garde le fil de la conversation.
+      const prev = fresh.has(chatId) ? null : await lastTelegramTask(db, link.orgId, chatId);
+      fresh.delete(chatId);
+      const recent =
+        prev &&
+        prev.agentId === link.agentId &&
+        prev.status === 'succeeded' &&
+        prev.endedAt &&
+        Date.now() - prev.endedAt.getTime() < THREAD_WINDOW_MS;
+      const task = recent
+        ? await createFollowUp(db, {
+            orgId: link.orgId,
+            taskId: prev.id,
+            instructions: text.slice(0, 2500),
+            actor,
+            idempotencyKey: key,
+          })
+        : (
+            await createTask(db, {
+              orgId: link.orgId,
+              kind: 'custom',
+              agentId: link.agentId,
+              mission: {
+                title: `Telegram : ${text.replace(/\s+/g, ' ').slice(0, 70)}`,
+                instructions: `Message reçu du dirigeant sur Telegram (réponds de façon concise, adaptée à une messagerie) :\n${text.slice(0, 3500)}`,
+              },
+              requester: actor,
+              idempotencyKey: key,
+            })
+          ).task;
+      await recordTelegramThread(db, { orgId: link.orgId, taskId: task.id, chatId });
+      await send(
+        token,
+        chatId,
+        recent ? '📨 Suite transmise.' : '📨 Transmis. Je te réponds ici dès que c’est fait.',
+      );
+    } catch (e) {
+      const msg = e instanceof DomainError ? e.message : 'erreur inattendue';
+      await send(token, chatId, `⚠️ Impossible de transmettre : ${msg}`);
+    }
+  };
+
+  const handleCallback = async (
+    link: Awaited<ReturnType<typeof activeTelegramLinks>>[number],
+    token: string,
+    u: Update,
+  ): Promise<void> => {
+    const q = u.callback_query!;
+    const chatId = q.message ? String(q.message.chat.id) : '';
+    const m = /^ap:([0-9a-f-]{36}):(a|r)$/.exec(q.data ?? '');
+    if (!m || chatId !== link.chatId) {
+      await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: 'Action refusée' });
+      return;
+    }
+    const decision = m[2] === 'a' ? 'approved' : 'rejected';
+    try {
+      const r = await decideApproval(db, {
+        orgId: link.orgId,
+        approvalId: m[1]!,
+        decision,
+        reviewer: { kind: 'user', id: link.updatedBy.replace(/^user:/, '') },
+        reason: decision === 'approved' ? 'Validé depuis Telegram' : 'Refusé depuis Telegram',
+      });
+      if (r.workflowId && cfg.signalApproval) {
+        await cfg.signalApproval(r.workflowId, m[1]!, decision).catch(() => undefined);
+      }
+      const label = decision === 'approved' ? '✅ Validé' : '✖ Refusé';
+      await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: label });
+      if (q.message)
+        await call(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: q.message.message_id,
+          text: `${q.message.text ?? ''}\n\n${r.changed ? label : `Déjà traité (${r.approval.status})`}`.slice(
+            0,
+            4000,
+          ),
+        });
+    } catch (e) {
+      const msg = e instanceof DomainError ? e.message : 'erreur';
+      await call(token, 'answerCallbackQuery', {
+        callback_query_id: q.id,
+        text: msg.slice(0, 180),
+      });
+    }
+  };
+
+  const tick = async (): Promise<void> => {
+    if (!cfg.secretKey) return;
+    for (const link of await activeTelegramLinks(db)) {
+      try {
+        const token = openSecret(link.tokenSealed, cfg.secretKey);
+        // 1. Messages et boutons reçus.
+        const updates = (await call(token, 'getUpdates', {
+          offset: Number(link.updateOffset) + 1,
+          timeout: 0,
+          allowed_updates: ['message', 'callback_query'],
+        })) as Update[];
+        for (const u of updates) {
+          if (u.message) await handleMessage(link, token, u);
+          else if (u.callback_query) await handleCallback(link, token, u);
+          await setTelegramOffset(db, link.orgId, BigInt(u.update_id));
+        }
+        if (!link.chatId) continue;
+        // 2. Réponses des missions terminées.
+        for (const r of await telegramRepliesDue(db, link.orgId)) {
+          const head =
+            r.status === 'succeeded'
+              ? `✅ ${r.agentName} — ${r.title}`
+              : r.status === 'cancelled'
+                ? `✖ Mission annulée — ${r.title}`
+                : `⚠️ ${r.agentName} est bloqué — ${r.title} (${r.failureCode ?? r.status})`;
+          await send(token, r.chatId, `${head}\n\n${r.result ?? ''}`.trim());
+          await markTelegramReplied(db, r.taskId);
+        }
+        // 3. Validations demandées.
+        for (const a of await newTelegramApprovals(db, link.orgId, link.lastApprovalAt)) {
+          const what =
+            a.kind === 'agent_hire'
+              ? `Recrutement : ${String((a.safePreview as Record<string, unknown>)['name'] ?? '')} · ${String((a.safePreview as Record<string, unknown>)['title'] ?? '')}`
+              : `${a.toolId ?? ''} · ${a.action ?? ''}`;
+          await send(
+            token,
+            link.chatId,
+            `🔔 Validation demandée par ${a.agentName}\n${what}\n\n${a.riskReason}`,
+            {
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: '✅ Valider', callback_data: `ap:${a.id}:a` },
+                    { text: '✖ Refuser', callback_data: `ap:${a.id}:r` },
+                  ],
+                ],
+              },
+            },
+          );
+        }
+      } catch (err) {
+        // Jeton masqué au cas où une erreur réseau contiendrait l'adresse appelée.
+        const err2 = String(err)
+          .replace(/bot\d+:[\w-]+/g, 'bot***')
+          .slice(0, 160);
+        cfg.log('telegram : échec du cycle', { orgId: link.orgId, err: err2 });
+      }
+    }
+  };
+
+  return { tick, call };
+}

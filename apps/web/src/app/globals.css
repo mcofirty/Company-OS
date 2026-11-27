@@ -5187,3 +5187,27 @@ kbd {
   background: color-mix(in srgb, var(--warning) 20%, transparent);
   color: var(--warning);
 }
+
+/* Canal Telegram : code de liaison bien visible. */
+.telegram-code {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.telegram-code strong {
+  font:
+    700 26px ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  letter-spacing: 0.12em;
+}
+.telegram-ok {
+  margin: 0;
+  font-weight: 600;
+  color: var(--success);
+}

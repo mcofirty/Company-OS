@@ -1,0 +1,222 @@
+import { randomBytes } from 'node:crypto';
+import type { Db } from '../client';
+import { DomainError } from '../errors';
+
+/**
+ * Canal Telegram (gratuit) : un bot créé par l'administrateur (@BotFather) relie UNE conversation
+ * Telegram à un agent. Le jeton du bot est chiffré par l'appelant (API) ; la conversation n'est
+ * acceptée qu'après l'envoi du code de liaison affiché dans le cockpit.
+ */
+export interface TelegramView {
+  configured: boolean;
+  enabled: boolean;
+  botName: string | null;
+  agentId: string | null;
+  /** Conversation reliée (le code n'est plus affiché ensuite). */
+  linked: boolean;
+  /** Code à envoyer au bot pour relier sa conversation (tant qu'aucune n'est reliée). */
+  linkCode: string | null;
+}
+
+const code = (): string => randomBytes(4).toString('hex').toUpperCase();
+
+export async function getTelegram(db: Db, orgId: string): Promise<TelegramView> {
+  const t = await db.telegramLink.findUnique({ where: { orgId } });
+  if (!t)
+    return {
+      configured: false,
+      enabled: false,
+      botName: null,
+      agentId: null,
+      linked: false,
+      linkCode: null,
+    };
+  return {
+    configured: true,
+    enabled: t.enabled,
+    botName: t.botName,
+    agentId: t.agentId,
+    linked: t.chatId !== null,
+    linkCode: t.chatId ? null : t.linkCode,
+  };
+}
+
+export async function saveTelegram(
+  db: Db,
+  input: {
+    orgId: string;
+    actorId: string;
+    /** Nouveau jeton (déjà chiffré) : la conversation reliée est réinitialisée. */
+    tokenSealed?: string;
+    botName?: string | null;
+    agentId: string | null;
+    enabled: boolean;
+  },
+): Promise<TelegramView> {
+  if (input.agentId) {
+    const a = await db.agent.findFirst({
+      where: { id: input.agentId, orgId: input.orgId, deletedAt: null },
+    });
+    if (!a) throw new DomainError('NOT_FOUND', 'Agent introuvable');
+  }
+  const prior = await db.telegramLink.findUnique({ where: { orgId: input.orgId } });
+  if (!prior && !input.tokenSealed) {
+    throw new DomainError('VALIDATION_ERROR', 'Jeton du bot requis');
+  }
+  const common = {
+    agentId: input.agentId,
+    enabled: input.enabled,
+    updatedBy: `user:${input.actorId}`,
+    updatedAt: new Date(),
+  };
+  if (!prior) {
+    await db.telegramLink.create({
+      data: {
+        orgId: input.orgId,
+        tokenSealed: input.tokenSealed!,
+        botName: input.botName ?? null,
+        linkCode: code(),
+        ...common,
+      },
+    });
+  } else {
+    await db.telegramLink.update({
+      where: { orgId: input.orgId },
+      data: {
+        ...common,
+        ...(input.tokenSealed
+          ? {
+              tokenSealed: input.tokenSealed,
+              botName: input.botName ?? null,
+              chatId: null,
+              linkCode: code(),
+              updateOffset: 0n,
+            }
+          : {}),
+      },
+    });
+  }
+  return getTelegram(db, input.orgId);
+}
+
+/** Délie la conversation (nouveau code) ; « disconnect » supprime tout. */
+export async function unlinkTelegram(db: Db, orgId: string, disconnect = false): Promise<void> {
+  if (disconnect) {
+    await db.telegramLink.deleteMany({ where: { orgId } });
+    return;
+  }
+  await db.telegramLink.updateMany({ where: { orgId }, data: { chatId: null, linkCode: code() } });
+}
+
+/** Bots actifs à interroger. */
+export function activeTelegramLinks(db: Db) {
+  return db.telegramLink.findMany({ where: { enabled: true } });
+}
+
+export async function linkTelegramChat(
+  db: Db,
+  orgId: string,
+  chatId: string,
+  sentCode: string,
+): Promise<boolean> {
+  const r = await db.telegramLink.updateMany({
+    where: { orgId, chatId: null, linkCode: sentCode.trim().toUpperCase() },
+    data: { chatId },
+  });
+  return r.count === 1;
+}
+
+export async function setTelegramOffset(db: Db, orgId: string, offset: bigint): Promise<void> {
+  await db.telegramLink.update({ where: { orgId }, data: { updateOffset: offset } });
+}
+
+export async function recordTelegramThread(
+  db: Db,
+  input: { orgId: string; taskId: string; chatId: string },
+): Promise<void> {
+  await db.telegramThread.upsert({
+    where: { taskId: input.taskId },
+    create: input,
+    update: {},
+  });
+}
+
+/** Dernière mission envoyée depuis cette conversation (pour enchaîner une « suite »). */
+export async function lastTelegramTask(db: Db, orgId: string, chatId: string) {
+  const t = await db.telegramThread.findFirst({
+    where: { orgId, chatId },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!t) return null;
+  return db.task.findFirst({ where: { id: t.taskId, orgId } });
+}
+
+const FINISHED = ['succeeded', 'failed', 'blocked', 'cancelled'];
+
+/** Missions venues de Telegram et terminées, dont la réponse n'est pas encore partie. */
+export async function telegramRepliesDue(db: Db, orgId: string) {
+  const threads = await db.telegramThread.findMany({
+    where: { orgId, repliedAt: null },
+    orderBy: { createdAt: 'asc' },
+    take: 20,
+  });
+  if (threads.length === 0) return [];
+  const tasks = await db.task.findMany({
+    where: { orgId, id: { in: threads.map((t) => t.taskId) }, status: { in: FINISHED } },
+    include: { agent: { select: { name: true } } },
+  });
+  return tasks.map((task) => ({
+    chatId: threads.find((t) => t.taskId === task.id)!.chatId,
+    taskId: task.id,
+    title: task.title,
+    status: task.status,
+    result: task.resultSummary,
+    failureCode: task.failureCode,
+    agentName: task.agent?.name ?? 'L’agent',
+  }));
+}
+
+export async function markTelegramReplied(db: Db, taskId: string): Promise<void> {
+  await db.telegramThread.update({ where: { taskId }, data: { repliedAt: new Date() } });
+}
+
+/** Validations en attente demandées depuis le dernier envoi (puis avance le curseur). */
+export async function newTelegramApprovals(db: Db, orgId: string, since: Date) {
+  const list = await db.approvalRequest.findMany({
+    where: { orgId, status: 'pending', requestedAt: { gt: since } },
+    orderBy: { requestedAt: 'asc' },
+    take: 10,
+  });
+  const names = new Map(
+    (
+      await db.agent.findMany({
+        where: { orgId, id: { in: list.map((a) => a.agentId) } },
+        select: { id: true, name: true },
+      })
+    ).map((a) => [a.id, a.name]),
+  );
+  const last = list.at(-1);
+  if (last) {
+    await db.telegramLink.update({
+      where: { orgId },
+      data: { lastApprovalAt: last.requestedAt },
+    });
+  }
+  return list.map((a) => ({ ...a, agentName: names.get(a.agentId) ?? a.agentId }));
+}
+
+/** Résumé pour la commande /statut. */
+export async function telegramStatus(db: Db, orgId: string): Promise<string> {
+  const [running, blocked, pending, agents] = await Promise.all([
+    db.task.count({ where: { orgId, status: { in: ['queued', 'running', 'waiting_approval'] } } }),
+    db.task.count({ where: { orgId, status: 'blocked' } }),
+    db.approvalRequest.count({ where: { orgId, status: 'pending' } }),
+    db.agent.count({ where: { orgId, deletedAt: null, status: 'active' } }),
+  ]);
+  return [
+    `👥 ${agents} agent(s) actif(s)`,
+    `⏳ ${running} mission(s) en cours`,
+    `⛔ ${blocked} mission(s) bloquée(s)`,
+    `✅ ${pending} validation(s) en attente`,
+  ].join('\n');
+}

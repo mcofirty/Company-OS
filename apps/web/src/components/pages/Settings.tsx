@@ -10,6 +10,7 @@ import { ConnectorsPanel } from '../cockpit/Connectors';
 import { ServerSettings } from './ServerSettings';
 import { CostsPanel } from './AgentOps';
 import { HqCustomize } from './HqCustomize';
+import { TelegramSettings } from './TelegramSettings';
 
 type NotifyEvent = 'approval' | 'completed' | 'failed' | 'schedule' | 'daily';
 interface NotificationView {
@@ -30,7 +31,7 @@ const EVENT_LABEL: Record<NotifyEvent, string> = {
 const errText = (e: unknown) => (e instanceof ApiFailure ? e.message : 'Erreur inattendue');
 
 export type SettingsSection =
-  'connectors' | 'notifications' | 'budgets' | 'costs' | 'appearance' | 'server';
+  'connectors' | 'notifications' | 'telegram' | 'budgets' | 'costs' | 'appearance' | 'server';
 
 /** Page « Réglages » : connecteurs, notifications, budgets, apparence. */
 export function SettingsPage({
@@ -53,7 +54,10 @@ export function SettingsPage({
   const SECTIONS: [SettingsSection, string][] = [
     ...(live ? ([['connectors', 'Connecteurs']] as [SettingsSection, string][]) : []),
     ...(live && caps.manageNotifications
-      ? ([['notifications', 'Notifications']] as [SettingsSection, string][])
+      ? ([
+          ['notifications', 'Notifications'],
+          ['telegram', 'Telegram'],
+        ] as [SettingsSection, string][])
       : []),
     ['budgets', 'Budgets'],
     ...(caps.viewCosts ? ([['costs', 'Coûts']] as [SettingsSection, string][]) : []),
@@ -94,6 +98,7 @@ export function SettingsPage({
           />
         )}
         {current === 'notifications' && <NotificationsSettings toast={toast} />}
+        {current === 'telegram' && <TelegramSettings world={world} toast={toast} />}
         {current === 'budgets' && <BudgetsSettings world={world} toast={toast} />}
         {current === 'appearance' && (
           <>

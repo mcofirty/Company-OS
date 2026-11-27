@@ -42,6 +42,7 @@ const { app, relayOnce } = await buildApp({
   rateLimitPerMinute: env.RATE_LIMIT_PER_MIN,
   opsDir: env.OPS_DIR ?? null,
   dailyReports: true,
+  telegramPolling: true,
   logger: true,
 });
 

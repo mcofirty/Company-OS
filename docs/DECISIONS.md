@@ -380,3 +380,19 @@ ADR-071 — **Cockpit téléphone et recrutement par les agents de tête.**
   proposer un agent dans n'importe quel pôle, y compris un manager (ex. un DG proposé par l'assistant) ;
   les autres managers proposent un spécialiste de leur pôle. Validation humaine inchangée, droits
   transmis ⊆ droits du proposant, outil Équipe jamais transmis.
+
+ADR-072 — **Canal Telegram (gratuit) et délégation des recrutements.**
+- Telegram : un bot créé par l'administrateur (@BotFather), jeton vérifié (`getMe`) puis chiffré
+  (`telegram_links`). Aucune adresse publique requise : l'API interroge `getUpdates` toutes les 3 s
+  (un cycle à la fois, curseur persisté). Seule la conversation qui envoie le code de liaison est
+  écoutée. Message → mission de l'agent choisi (ou « suite » de la dernière mission réussie depuis
+  moins de 2 h ; `/nouveau` force une nouvelle mission), idempotente par `update_id`. Mission
+  terminée → réponse dans la conversation (`telegram_threads`). Validation demandée → message à
+  boutons ; décision attribuée à l'administrateur qui a configuré le canal (même règle que les
+  boutons de notification). Jeton jamais renvoyé ni journalisé (masqué dans les erreurs).
+- Recrutement : action Équipe `request_hire` (tout manager → mission au responsable RH) ; le
+  responsable RH (manager du pôle RH avec « Proposer ») recrute dans tous les pôles et rattache le
+  nouvel agent au demandeur (`reportsTo`) ou au responsable du pôle cible. Validation humaine
+  inchangée.
+- Refus d'un outil de la plateforme : l'explication (et non plus seulement le code) est relayée à
+  l'agent pour qu'il corrige sa demande ; jamais pour les connecteurs (contenu externe).
