@@ -431,8 +431,8 @@ async function transitionTask(
 }
 
 export type TaskOutcome =
-  | { status: 'succeeded'; resultRef: string; safeSummary: string }
-  | { status: 'blocked' | 'failed'; reasonCode: string; safeSummary: string };
+  | { status: 'succeeded'; resultRef: string; safeSummary: string; fullText?: string }
+  | { status: 'blocked' | 'failed'; reasonCode: string; safeSummary: string; fullText?: string };
 
 /** Termine le run et la tâche : agent.run.completed + task.completed|blocked|failed. */
 export async function finishTask(
@@ -461,6 +461,7 @@ export async function finishTask(
     const updated = await transitionTask(ctx, input.taskId, o.status, {
       endedAt: isEnd ? now : null,
       resultSummary: o.safeSummary,
+      resultText: o.fullText ? o.fullText.slice(0, 8000) : null,
       resultRef: o.status === 'succeeded' ? o.resultRef : null,
       failureCode: o.status === 'succeeded' ? null : o.reasonCode,
     });

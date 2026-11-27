@@ -417,6 +417,7 @@ function InvLink({
 interface TaskDetail {
   task: TaskView;
   quality?: TaskQuality;
+  resultText?: string | null;
   feedback?: { kind: string; note: string; createdAt: string }[];
   runs: {
     id: string;
@@ -505,7 +506,14 @@ function TaskInspector({ world, id, onSelect, onCancelTask, onRetryTask }: Props
           ['Créée', time(task.createdAt)],
           ['Démarrée', task.startedAt ? time(task.startedAt) : '—'],
           ['Terminée', task.endedAt ? time(task.endedAt) : '—'],
-          ['Résultat', task.resultSummary ?? '—'],
+          [
+            'Résultat',
+            detail?.resultText ? (
+              <span className="result-full">{detail.resultText}</span>
+            ) : (
+              (task.resultSummary ?? '—')
+            ),
+          ],
           ['Erreur', task.failureCode ?? '—'],
           [
             'Délégation',

@@ -119,18 +119,42 @@ export function createTelegramBridge(
     return json.result;
   };
 
-  const send = (
+  /** Découpe un long texte en messages de 3 900 caractères au plus (limite Telegram : 4 096). */
+  const chunks = (text: string): string[] => {
+    const out: string[] = [];
+    let rest = text.trim();
+    while (rest.length > 3900) {
+      const cut = Math.max(
+        rest.lastIndexOf('\n\n', 3900),
+        rest.lastIndexOf('\n', 3900),
+        rest.lastIndexOf('. ', 3900),
+      );
+      const at = cut > 1500 ? cut + 1 : 3900;
+      out.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) out.push(rest);
+    return out.length ? out : [''];
+  };
+  const send = async (
     token: string,
     chatId: string,
     text: string,
     extra: Record<string, unknown> = {},
-  ): Promise<unknown> =>
-    call(token, 'sendMessage', {
-      chat_id: chatId,
-      text: text.slice(0, 4000),
-      disable_web_page_preview: true,
-      ...extra,
-    });
+  ): Promise<unknown> => {
+    const parts = chunks(text);
+    let last: unknown = null;
+    for (const [i, part] of parts.entries()) {
+      last = await call(token, 'sendMessage', {
+        chat_id: chatId,
+        text: part,
+        disable_web_page_preview: true,
+        // Boutons éventuels : sur le dernier morceau seulement.
+        ...(i === parts.length - 1 ? extra : {}),
+      });
+    }
+    return last;
+  };
 
   const handleMessage = async (
     link: Awaited<ReturnType<typeof activeTelegramLinks>>[number],

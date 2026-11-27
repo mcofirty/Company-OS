@@ -5211,3 +5211,11 @@ kbd {
   font-weight: 600;
   color: var(--success);
 }
+
+/* Résultat complet d'une mission (texte long, retours à la ligne conservés). */
+.result-full {
+  white-space: pre-wrap;
+  display: block;
+  max-height: 340px;
+  overflow-y: auto;
+}

@@ -170,7 +170,7 @@ export async function telegramRepliesDue(db: Db, orgId: string) {
     taskId: task.id,
     title: task.title,
     status: task.status,
-    result: task.resultSummary,
+    result: task.resultText ?? task.resultSummary,
     failureCode: task.failureCode,
     agentName: task.agent?.name ?? 'L’agent',
   }));

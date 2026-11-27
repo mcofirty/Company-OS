@@ -34,6 +34,7 @@ import {
 import {
   costMicros,
   maxCallCostMicros,
+  redactSecrets,
   serverToolCostMicros,
   withSpan,
   type Pricing,
@@ -388,8 +389,15 @@ export function createActivities(deps: ActivityDeps) {
               status: 'succeeded',
               resultRef: `artifact://run/${run.id}`,
               safeSummary: truncate(o.result.summary),
+              // Texte complet (rédigé, sans secrets) : affiché dans le QG et sur Telegram.
+              fullText: redactSecrets(o.result.summary),
             }
-          : { status: o.status, reasonCode: o.reasonCode, safeSummary: truncate(o.summary) };
+          : {
+              status: o.status,
+              reasonCode: o.reasonCode,
+              safeSummary: truncate(o.summary),
+              fullText: redactSecrets(o.summary),
+            };
       await finishTask(db, {
         orgId: run.orgId,
         taskId: run.taskId,

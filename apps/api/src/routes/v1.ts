@@ -600,6 +600,8 @@ export function registerV1(
     return {
       data: {
         task: taskView(task),
+        /** Résultat complet rédigé par l'agent (le résumé de l'événement est limité). */
+        resultText: task.resultText,
         // Contrôle qualité, objectif et chaîne de cette mission ; retours déjà donnés.
         quality: {
           qualityCheck: task.qualityCheck,

@@ -126,6 +126,31 @@ describe('Telegram — conversation directe', () => {
     expect(budget.usedMicros).toBeGreaterThan(0);
   });
 
+  it('réponse longue : le modèle continue s’il est coupé, puis découpage en plusieurs messages', async () => {
+    const a = 'Première partie. '.repeat(200); // ~3 400 caractères
+    const b = 'Seconde partie. '.repeat(150); // ~2 400 caractères
+    const provider = new MockProvider([
+      () => ({ content: [{ type: 'text', text: a }], stopReason: 'max_tokens' }),
+      () => ({ content: [{ type: 'text', text: b }], stopReason: 'end_turn' }),
+    ]);
+    const bridge = createTelegramBridge(db, {
+      secretKey: KEY,
+      log: () => undefined,
+      fetchImpl: fakeTelegram,
+      chat: createTelegramChat({ db, provider, pricing: loadPricing() }),
+    });
+    say('raconte-moi tout en détail');
+    await bridge.tick();
+    expect(provider.requests).toHaveLength(2);
+    expect(JSON.stringify(provider.requests[1]!.messages.at(-1))).toContain('Continue exactement');
+    const parts = texts();
+    expect(parts.length).toBeGreaterThanOrEqual(2);
+    expect(parts.every((p) => p.length <= 3900)).toBe(true);
+    const all = parts.join(' ');
+    expect(all).toContain('Première partie.');
+    expect(all.trim().endsWith('Seconde partie.')).toBe(true);
+  });
+
   it('sans modèle disponible : repli sur une mission', async () => {
     const bridge = createTelegramBridge(db, {
       secretKey: KEY,

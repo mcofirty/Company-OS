@@ -68,21 +68,35 @@ export function createTelegramChat(deps: {
     while (messages[0] && messages[0].role !== 'user') messages.shift();
     if (messages.length === 0) throw new Error('conversation vide');
 
-    const res = await provider.complete({
-      model: MODEL_TIERS.economy.model,
-      system,
-      messages,
-      tools: [],
-      maxTokens: 900,
-      effort: TIER_EFFORT.economy,
-    });
-    const text = res.content
-      .map((b) => (b.type === 'text' ? b.text : ''))
-      .join('\n')
-      .trim();
+    // Réponse complète : si le modèle s'arrête faute de place, il continue là où il s'était arrêté.
+    let text = '';
+    let model: string = MODEL_TIERS.economy.model;
+    let cost = 0;
+    for (let round = 0; round < 3; round++) {
+      const res = await provider.complete({
+        model: MODEL_TIERS.economy.model,
+        system,
+        // Suite : la réponse partielle, puis la demande de continuer sans répéter.
+        messages: text
+          ? [
+              ...messages,
+              { role: 'assistant', content: text.trimEnd() },
+              { role: 'user', content: 'Continue exactement là où tu t’es arrêté, sans répéter.' },
+            ]
+          : messages,
+        tools: [],
+        maxTokens: 2500,
+        effort: TIER_EFFORT.economy,
+      });
+      const part = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+      text = round === 0 ? part : `${text.trimEnd()} ${part.trimStart()}`;
+      model = res.model;
+      cost += costMicros(pricing, res.model, res.usage) ?? 0;
+      if (res.stopReason !== 'max_tokens') break;
+    }
+    text = text.trim();
     const m = MISSION_LINE.exec(text);
     const reply = (m ? text.replace(m[0], '') : text).trim();
-    const cost = costMicros(pricing, res.model, res.usage) ?? 0;
     await chargeChatCost(db, orgId, agentId, cost);
     // Mission : estimation avant lancement, plafond = estimation + 1 €.
     let mission: Awaited<ReturnType<TelegramChat>>['mission'] = null;
@@ -100,7 +114,7 @@ export function createTelegramChat(deps: {
     return {
       reply: reply || (m ? 'Je m’en occupe.' : '…'),
       mission,
-      model: res.model,
+      model,
       costMicros: cost,
     };
   };

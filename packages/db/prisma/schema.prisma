@@ -203,6 +203,8 @@ model Task {
   startedAt      DateTime?    @map("started_at") @db.Timestamptz(3)
   endedAt        DateTime?    @map("ended_at") @db.Timestamptz(3)
   resultSummary  String?      @map("result_summary")
+  /// Résultat complet rédigé par l'agent (le résumé des événements reste court).
+  resultText     String?      @map("result_text")
   resultRef      String?      @map("result_ref")
   failureCode    String?      @map("failure_code")
   /// Délégation : tâche parente (DAG, profondeur bornée, cycles refusés côté service).

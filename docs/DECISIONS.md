@@ -424,3 +424,9 @@ renvoyé ni journalisé), déchiffré par la passerelle le temps d'un appel. Con
 transmis à l'agent comme données. L'aperçu d'une action à valider ne masque plus que les secrets
 (destinataire et texte complet visibles : l'humain doit voir ce qu'il approuve). La tuile Gmail du
 catalogue ouvre Réglages › Gmail ; les passerelles restent possibles.
+
+ADR-076 — **Résultats complets.** Le résumé porté par les événements reste limité (280 car., contrat
+d'événement) ; le texte complet rédigé par l'agent (jusqu'à 8 000 car., secrets masqués) est conservé
+dans `tasks.result_text`, renvoyé par `GET /v1/tasks/:id` (inspecteur) et envoyé sur Telegram.
+Telegram : messages découpés en morceaux de 3 900 caractères (limite de 4 096) ; réponses directes
+jusqu'à 2 500 jetons, avec deux relances « continue » si le modèle s'arrête faute de place.
