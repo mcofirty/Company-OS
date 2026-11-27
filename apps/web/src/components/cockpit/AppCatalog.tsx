@@ -1,5 +1,8 @@
 'use client';
 
+/** Demande au cockpit d'ouvrir une section des Réglages (detail = section). */
+export const OPEN_SETTINGS_EVENT = 'hq:open-settings';
+
 import { useState } from 'react';
 import {
   APP_CATALOG,
@@ -56,6 +59,7 @@ export function AppCatalog({
   );
   const statusOf = (a: AppPreset): { label: string; tone: string } | null => {
     if (a.connect.kind === 'builtin') return { label: 'Intégré', tone: 'ok' };
+    if (a.connect.kind === 'channel') return { label: 'Canal intégré', tone: 'ok' };
     if (connected.some((c) => c.app === a.id)) return { label: 'Connecté', tone: 'ok' };
     if (a.connect.kind === 'via') {
       const via = connected.find((c) =>
@@ -174,6 +178,21 @@ function ConnectDialog({
             Outil intégré : rien à connecter. Accorde-le à un agent depuis sa fiche (« Modifier les
             outils »).
           </p>
+        )}
+        {c.kind === 'channel' && (
+          <>
+            <p>{c.hint}</p>
+            <button
+              className="btn primary"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: c.settings }));
+                onClose();
+              }}
+              data-testid="open-channel-settings"
+            >
+              Ouvrir Réglages › Telegram
+            </button>
+          </>
         )}
         {c.kind === 'via' && (
           <>

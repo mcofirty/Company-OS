@@ -24,6 +24,7 @@ import { Onboarding, WelcomeBanner } from './cockpit/Welcome';
 import { DeliverablesPage } from './pages/Deliverables';
 import { MissionsPage, type MissionsTab } from './pages/Missions';
 import { SettingsPage, type SettingsSection } from './pages/Settings';
+import { OPEN_SETTINGS_EVENT } from './cockpit/AppCatalog';
 import { applyTheme } from '../lib/theme';
 import { OrgSwitcher, Topbar } from './cockpit/Topbar';
 import { computeMetrics as metricsFor } from '@company-os/world';
@@ -99,6 +100,16 @@ export function Cockpit() {
     setView('settings');
     window.history.replaceState(null, '', window.location.pathname);
   }, [toast]);
+  // Catalogue d'applications → « Ouvrir Réglages › Telegram » (canal intégré).
+  useEffect(() => {
+    const open = (e: Event): void => {
+      const section = (e as CustomEvent<SettingsSection>).detail;
+      setSettingsSection(section);
+      setView('settings');
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
+  }, []);
   /** undefined = fermé ; '' = mission sans agent présélectionné. */
   const [missionFor, setMissionFor] = useState<string | undefined>(undefined);
   const scene = useRef<HqWorldView | null>(null);

@@ -31,6 +31,8 @@ export type AppConnect =
     }
   | { kind: 'mcp-url'; urlLabel: string; urlHelp: string; docs: string; example: string }
   | { kind: 'via'; gateways: ('zapier' | 'make' | 'n8n')[]; hint: string }
+  /** Canal intégré au QG (réglé dans Réglages), sans passerelle. */
+  | { kind: 'channel'; settings: 'telegram'; hint: string }
   | { kind: 'custom' };
 
 export interface AppPreset {
@@ -343,15 +345,22 @@ export const APP_CATALOG: AppPreset[] = [
     ['discord'],
     'siDiscord',
   ),
-  via(
-    'telegram',
-    'Telegram',
-    'communication',
-    '#26A5E4',
-    'Messages et canaux.',
-    ['telegram'],
-    'siTelegram',
-  ),
+  {
+    ...via(
+      'telegram',
+      'Telegram',
+      'communication',
+      '#26A5E4',
+      'Parler à ton agent depuis Telegram (gratuit).',
+      ['telegram'],
+      'siTelegram',
+    ),
+    connect: {
+      kind: 'channel',
+      settings: 'telegram',
+      hint: 'Canal intégré et gratuit : écris à ton agent depuis Telegram, reçois ses réponses et valide les demandes avec des boutons. Aucune passerelle nécessaire.',
+    },
+  },
   via('x', 'X (Twitter)', 'ventes & marketing', '#000000', 'Publications.', ['twitter'], 'siX'),
   via(
     'instagram',
