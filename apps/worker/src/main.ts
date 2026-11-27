@@ -3,7 +3,8 @@ import { config } from 'dotenv';
 import { z } from 'zod';
 import { createDb } from '@company-os/db';
 import { loadPricing, parseSecretKey } from '@company-os/policies';
-import { ToolGateway } from '@company-os/tools';
+import { createTelegramBridge, ToolGateway } from '@company-os/tools';
+import { createTelegramChat } from './telegram-chat';
 import { createActivities, liveProviderFromEnv } from './activities';
 import { createTemporalWorker, temporalLauncher } from './temporal';
 import { initTelemetry } from './telemetry';
@@ -70,6 +71,23 @@ const dispatcher = startOrgDispatchers(db, launcher, {
   log,
 });
 const clock = startClock(db, { log });
+// Canal Telegram : interrogé ici (seul processus qui a accès au modèle) pour des réponses directes.
+const connectorKey = parseSecretKey(env.CONNECTOR_SECRET_KEY || undefined);
+const telegram = createTelegramBridge(db, {
+  secretKey: connectorKey,
+  log: (msg, extra) => log(msg, extra ?? {}),
+  chat: createTelegramChat({ db, provider: liveProvider, pricing: loadPricing() }),
+});
+let telegramBusy = false;
+const telegramTimer = connectorKey
+  ? setInterval(() => {
+      if (telegramBusy) return;
+      telegramBusy = true;
+      void telegram.tick().finally(() => {
+        telegramBusy = false;
+      });
+    }, 2000)
+  : null;
 if (!liveProvider) {
   log('live provider missing', {
     effect: 'missions des organisations live refusées (PROVIDER_UNAVAILABLE) ; démo inchangée',
@@ -83,6 +101,7 @@ log('worker started', {
 
 const shutdown = async (): Promise<void> => {
   log('worker stopping');
+  if (telegramTimer) clearInterval(telegramTimer);
   await clock.stop();
   await dispatcher.stop();
   await stopWorker();

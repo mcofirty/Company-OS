@@ -4,3 +4,4 @@ export * from './platform';
 export * from './mcp';
 export * from './oauth';
 export * from './endpoint';
+export * from './telegram';

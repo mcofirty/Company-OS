@@ -4,7 +4,7 @@ import { DomainError, getTelegram, saveTelegram, unlinkTelegram, type Db } from 
 import { openSecret, sealSecret } from '@company-os/policies';
 import { principalOf, requireRole } from '../auth';
 import type { ConnectorSettings } from '../config';
-import type { TelegramBridge } from '../telegram';
+import type { TelegramBridge } from '@company-os/tools';
 
 const SaveSchema = z
   .object({

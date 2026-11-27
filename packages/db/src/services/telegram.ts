@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Db } from '../client';
 import { DomainError } from '../errors';
 
@@ -219,4 +219,112 @@ export async function telegramStatus(db: Db, orgId: string): Promise<string> {
     `⛔ ${blocked} mission(s) bloquée(s)`,
     `✅ ${pending} validation(s) en attente`,
   ].join('\n');
+}
+
+/* ---------- conversation directe (réponses en quelques secondes) ---------- */
+
+export async function appendTelegramMessage(
+  db: Db,
+  m: {
+    orgId: string;
+    chatId: string;
+    role: 'user' | 'assistant' | 'reset';
+    text: string;
+    model?: string | null;
+    costMicros?: number | null;
+  },
+): Promise<void> {
+  await db.telegramMessage.create({
+    data: {
+      id: randomUUID(),
+      orgId: m.orgId,
+      chatId: m.chatId,
+      role: m.role,
+      text: m.text.slice(0, 8000),
+      model: m.model ?? null,
+      costMicros: m.costMicros ?? null,
+    },
+  });
+}
+
+/** Derniers messages de la conversation en cours (depuis le dernier « /nouveau »). */
+export async function recentTelegramMessages(
+  db: Db,
+  orgId: string,
+  chatId: string,
+  limit = 16,
+): Promise<{ role: 'user' | 'assistant'; text: string }[]> {
+  const rows = await db.telegramMessage.findMany({
+    where: { orgId, chatId, createdAt: { gt: new Date(Date.now() - 24 * 3600_000) } },
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+  });
+  const out: { role: 'user' | 'assistant'; text: string }[] = [];
+  for (const r of rows) {
+    if (r.role === 'reset') break;
+    out.unshift({ role: r.role === 'user' ? 'user' : 'assistant', text: r.text });
+  }
+  return out;
+}
+
+/** Budget disponible (organisation et agent) pour une réponse directe. */
+export async function chatBudgetOk(db: Db, orgId: string, agentId: string): Promise<boolean> {
+  const budgets = await db.budget.findMany({
+    where: { orgId, OR: [{ scopeType: 'org' }, { scopeType: 'agent', scopeId: agentId }] },
+  });
+  return budgets.every((b) => !b.hardStop || b.usedMicros + b.reservedMicros < b.limitMicros);
+}
+
+/** Impute le coût d'une réponse directe aux budgets de l'organisation et de l'agent. */
+export async function chargeChatCost(
+  db: Db,
+  orgId: string,
+  agentId: string,
+  cost: number,
+): Promise<void> {
+  if (cost <= 0) return;
+  await db.budget.updateMany({
+    where: { orgId, OR: [{ scopeType: 'org' }, { scopeType: 'agent', scopeId: agentId }] },
+    data: { usedMicros: { increment: cost } },
+  });
+}
+
+/** Contexte pour l'agent : identité, consignes, équipe et état de l'entreprise. */
+export async function telegramChatContext(db: Db, orgId: string, agentId: string) {
+  const agent = await db.agent.findFirst({
+    where: { id: agentId, orgId, deletedAt: null },
+    include: { department: true },
+  });
+  if (!agent) return null;
+  const version = await db.agentVersion.findFirst({
+    where: { agentId },
+    orderBy: { version: 'desc' },
+  });
+  const team = await db.agent.findMany({
+    where: { orgId, deletedAt: null, status: { not: 'deactivated' } },
+    select: { name: true, title: true, role: true, managerId: true, id: true },
+    take: 40,
+  });
+  const recent = await db.task.findMany({
+    where: { orgId },
+    orderBy: { createdAt: 'desc' },
+    take: 8,
+    select: { title: true, status: true, agentId: true, resultSummary: true },
+  });
+  return {
+    agent: {
+      name: agent.name,
+      title: agent.title,
+      department: agent.department.name,
+      role: agent.role,
+    },
+    goal: version?.goal ?? null,
+    instructions: version?.instructions ?? null,
+    status: await telegramStatus(db, orgId),
+    team: team.map((a) => `${a.name} (${a.title}${a.role === 'manager' ? ', manager' : ''})`),
+    recent: recent.map(
+      (t) =>
+        `${t.title} — ${t.status}${t.resultSummary ? ` : ${t.resultSummary.slice(0, 160)}` : ''}`,
+    ),
+  };
 }

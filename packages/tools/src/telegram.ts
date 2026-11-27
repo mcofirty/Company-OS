@@ -1,5 +1,6 @@
 import {
   activeTelegramLinks,
+  appendTelegramMessage,
   createFollowUp,
   createTask,
   decideApproval,
@@ -15,7 +16,6 @@ import {
   type Db,
 } from '@company-os/db';
 import { openSecret } from '@company-os/policies';
-import type { ApprovalSignaler } from './routes/v1';
 
 /**
  * Pont Telegram (sans adresse publique : interrogation getUpdates toutes les quelques secondes).
@@ -25,6 +25,29 @@ import type { ApprovalSignaler } from './routes/v1';
  *   l'administrateur qui a configuré le canal, comme les boutons de notification).
  * Seule la conversation reliée par le code est écoutée ; le jeton n'apparaît jamais dans les logs.
  */
+/** Signal d'une décision au workflow en attente (facultatif : le workflow interroge aussi). */
+export type TelegramApprovalSignal = (
+  workflowId: string,
+  approvalId: string,
+  decision: 'approved' | 'rejected',
+) => Promise<void>;
+
+/**
+ * Réponse directe de l'agent (quelques secondes) ; `mission` quand la demande exige un vrai
+ * travail (recherche, document, délégation…) : une mission est alors lancée.
+ */
+export type TelegramChat = (input: {
+  orgId: string;
+  agentId: string;
+  chatId: string;
+  text: string;
+}) => Promise<{
+  reply: string;
+  mission?: { title: string; instructions: string } | null;
+  model?: string | null;
+  costMicros?: number | null;
+}>;
+
 export interface TelegramBridge {
   tick(): Promise<void>;
   /** Appel direct de l'API Telegram (vérification du jeton, message de test). */
@@ -57,7 +80,9 @@ export function createTelegramBridge(
     secretKey: Buffer | null;
     log: (msg: string, extra?: Record<string, unknown>) => void;
     fetchImpl?: typeof fetch;
-    signalApproval?: ApprovalSignaler;
+    signalApproval?: TelegramApprovalSignal;
+    /** Conversation directe (worker : seul processus qui a accès au modèle). */
+    chat?: TelegramChat;
   },
 ): TelegramBridge {
   const doFetch = cfg.fetchImpl ?? fetch;
@@ -134,7 +159,13 @@ export function createTelegramBridge(
     }
     if (cmd === '/nouveau' || cmd === '/new') {
       fresh.add(chatId);
-      await send(token, chatId, 'D’accord : ton prochain message lancera une nouvelle mission.');
+      await appendTelegramMessage(db, {
+        orgId: link.orgId,
+        chatId,
+        role: 'reset',
+        text: '/nouveau',
+      });
+      await send(token, chatId, 'D’accord, on repart de zéro.');
       return;
     }
     if (!link.agentId) {
@@ -147,6 +178,59 @@ export function createTelegramBridge(
     }
     const actor = { kind: 'user' as const, id: link.updatedBy.replace(/^user:/, '') };
     const key = `tg:${link.orgId}:${u.update_id}`;
+    // Conversation directe : l'agent répond en quelques secondes ; il lance une mission seulement
+    // quand la demande exige un vrai travail. Repli sur le mode mission si le modèle est absent.
+    if (cfg.chat) {
+      const typing = (): Promise<unknown> =>
+        call(token, 'sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => null);
+      void typing();
+      const keepTyping = setInterval(() => void typing(), 4500);
+      let answer: Awaited<ReturnType<TelegramChat>> | null = null;
+      try {
+        await appendTelegramMessage(db, { orgId: link.orgId, chatId, role: 'user', text });
+        answer = await cfg.chat({ orgId: link.orgId, agentId: link.agentId, chatId, text });
+      } catch (err) {
+        cfg.log('telegram : réponse directe impossible', { err: String(err).slice(0, 120) });
+      } finally {
+        clearInterval(keepTyping);
+      }
+      if (answer) {
+        await appendTelegramMessage(db, {
+          orgId: link.orgId,
+          chatId,
+          role: 'assistant',
+          text: answer.reply,
+          model: answer.model ?? null,
+          costMicros: answer.costMicros ?? null,
+        });
+        if (answer.reply.trim()) await send(token, chatId, answer.reply);
+        if (answer.mission) {
+          try {
+            const { task } = await createTask(db, {
+              orgId: link.orgId,
+              kind: 'custom',
+              agentId: link.agentId,
+              mission: {
+                title: answer.mission.title.slice(0, 120),
+                instructions: `${answer.mission.instructions.slice(0, 3800)}\n\n(Demande du dirigeant sur Telegram : « ${text.slice(0, 300)} ». Résultat concis, adapté à une messagerie.)`,
+              },
+              requester: actor,
+              idempotencyKey: key,
+            });
+            await recordTelegramThread(db, { orgId: link.orgId, taskId: task.id, chatId });
+            await send(
+              token,
+              chatId,
+              `🚀 Mission lancée : ${task.title}\nJe t’envoie le résultat ici.`,
+            );
+          } catch (e) {
+            const msg = e instanceof DomainError ? e.message : 'erreur inattendue';
+            await send(token, chatId, `⚠️ Mission non lancée : ${msg}`);
+          }
+        }
+        return;
+      }
+    }
     try {
       // Suite de la dernière mission terminée (récente) : l'agent garde le fil de la conversation.
       const prev = fresh.has(chatId) ? null : await lastTelegramTask(db, link.orgId, chatId);
@@ -259,7 +343,14 @@ export function createTelegramBridge(
               : r.status === 'cancelled'
                 ? `✖ Mission annulée — ${r.title}`
                 : `⚠️ ${r.agentName} est bloqué — ${r.title} (${r.failureCode ?? r.status})`;
-          await send(token, r.chatId, `${head}\n\n${r.result ?? ''}`.trim());
+          const body = `${head}\n\n${r.result ?? ''}`.trim();
+          await send(token, r.chatId, body);
+          await appendTelegramMessage(db, {
+            orgId: link.orgId,
+            chatId: r.chatId,
+            role: 'assistant',
+            text: body,
+          });
           await markTelegramReplied(db, r.taskId);
         }
         // 3. Validations demandées.

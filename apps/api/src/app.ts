@@ -20,7 +20,7 @@ import { registerV1, type ApprovalSignaler } from './routes/v1';
 import { registerConnectors } from './routes/connectors';
 import { registerNotifications } from './routes/notifications';
 import { registerTelegram } from './routes/telegram';
-import { createTelegramBridge, type TelegramBridge } from './telegram';
+import { createTelegramBridge, type TelegramBridge } from '@company-os/tools';
 import { registerOps } from './routes/ops';
 import { registerAgentOps } from './routes/agent-ops';
 import { createNotifier } from './notifier';

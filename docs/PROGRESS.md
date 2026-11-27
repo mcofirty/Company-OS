@@ -6,6 +6,9 @@ Pour chaque changement : horodatage UTC, commit (si disponible), tâches termin�
 ## Session 2026-11-27 (24) — Telegram, délégation des recrutements, droits lisibles
 
 ### Réalisé
+- Telegram : conversation directe (ADR-073) — réponse en quelques secondes (indicateur « écrit… »),
+  mission lancée seulement pour un vrai travail ; pont déplacé dans le worker ; migration
+  `20261128090000_telegram_chat`.
 - Canal Telegram (ADR-072) : Réglages › Telegram (jeton @BotFather, agent qui répond, code de
   liaison) ; messages → missions / suites ; réponses automatiques ; validations par boutons ;
   `/statut`, `/nouveau`, `/aide`. Migration `20261127090000_telegram`.
@@ -15,7 +18,7 @@ Pour chaque changement : horodatage UTC, commit (si disponible), tâches termin�
   actions des connecteurs traduites en français ; refus expliqués aux agents.
 
 ### Tests (exécutés le 2026-11-27)
-- `pnpm lint && pnpm typecheck` : OK. `pnpm test` : 212/212 (dont telegram : liaison, bot privé,
+- `pnpm lint && pnpm typecheck` : OK. `pnpm test` : 214/214 (dont conversation directe ; telegram : liaison, bot privé,
   mission, réponse, suite, validation par bouton ; délégation DG → DRH).
 - e2e ciblés (hq, mobile, live, connecteurs, cockpit-v2) : OK après la refonte des droits.
 

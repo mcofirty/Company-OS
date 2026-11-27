@@ -1,0 +1,134 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { MockProvider } from '@company-os/agents';
+import { createAgentByAdmin, DEV_ADMIN, initLiveOrg, saveTelegram } from '@company-os/db';
+import { loadPricing, sealSecret } from '@company-os/policies';
+import { createTelegramBridge } from '@company-os/tools';
+import { resetAndSeed, testDb } from '../../../tests/setup/helpers';
+import { createTelegramChat } from './telegram-chat';
+
+/** Conversation directe : réponse en quelques secondes, mission seulement pour un vrai travail. */
+const KEY = Buffer.alloc(32, 3);
+const TOKEN = `123456789:${'C'.repeat(35)}`;
+let queue: Record<string, unknown>[] = [];
+const sent: { method: string; body: Record<string, unknown> }[] = [];
+let nextUpdate = 1;
+const fakeTelegram = (async (url: string | URL, init?: RequestInit) => {
+  const method = /\/(\w+)$/.exec(String(url))?.[1] ?? '';
+  const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+  if (method === 'getUpdates') {
+    const out = queue;
+    queue = [];
+    return Response.json({ ok: true, result: out });
+  }
+  sent.push({ method, body });
+  return Response.json({ ok: true, result: { message_id: 1 } });
+}) as typeof fetch;
+const say = (text: string): void => {
+  queue.push({ update_id: nextUpdate++, message: { chat: { id: 42 }, text } });
+};
+const texts = (): string[] =>
+  sent.filter((s) => s.method === 'sendMessage').map((s) => String(s.body['text']));
+
+const db = testDb();
+let orgId = '';
+let agentId = '';
+beforeEach(async () => {
+  await resetAndSeed(db);
+  ({ orgId } = await initLiveOrg(db, {
+    name: 'Ma Société',
+    adminUserIds: [DEV_ADMIN.id],
+    monthlyBudgetUsd: 5,
+  }));
+  ({ agentId } = await createAgentByAdmin(db, {
+    orgId,
+    actor: { kind: 'user', id: DEV_ADMIN.id },
+    req: {
+      name: 'Romain',
+      title: 'Assistant personnel',
+      departmentId: `${orgId.slice(0, 8)}-direction`,
+      role: 'specialist',
+      grants: { company: ['status'] },
+      goal: 'Aider le dirigeant',
+      instructions: 'Répondre clairement.',
+      monthlyBudgetUsd: 2,
+      avatarId: 'avatar-01',
+      modelTier: 'auto',
+      skills: [],
+      routines: [],
+    },
+  }));
+  const view = await saveTelegram(db, {
+    orgId,
+    actorId: DEV_ADMIN.id,
+    tokenSealed: sealSecret(TOKEN, KEY),
+    botName: '@test_bot',
+    agentId,
+    enabled: true,
+  });
+  await db.telegramLink.update({ where: { orgId }, data: { chatId: '42' } });
+  expect(view.linkCode).toBeTruthy();
+  queue = [];
+  sent.length = 0;
+});
+afterAll(() => db.$disconnect());
+
+describe('Telegram — conversation directe', () => {
+  it('répond directement, garde le fil, et lance une mission pour un vrai travail', async () => {
+    const provider = new MockProvider([
+      () => ({ content: [{ type: 'text', text: 'Salut ! Tout roule, aucune mission en cours.' }] }),
+      () => ({
+        content: [
+          {
+            type: 'text',
+            text: 'Je lance une veille complète.\nMISSION: Veille TikTok | Analyser 5 artistes comparables et leurs formats.',
+          },
+        ],
+      }),
+    ]);
+    const bridge = createTelegramBridge(db, {
+      secretKey: KEY,
+      log: () => undefined,
+      fetchImpl: fakeTelegram,
+      chat: createTelegramChat({ db, provider, pricing: loadPricing() }),
+    });
+    say('salut ça va ?');
+    await bridge.tick();
+    expect(texts()).toEqual(['Salut ! Tout roule, aucune mission en cours.']);
+    expect(sent.some((s) => s.method === 'sendChatAction')).toBe(true);
+    expect(await db.task.count({ where: { orgId } })).toBe(0);
+    // Identité de l'agent et état réel de l'entreprise dans le contexte, modèle léger.
+    expect(provider.requests[0]!.system).toContain('Tu es Romain, Assistant personnel');
+    expect(provider.requests[0]!.model).toBe('claude-haiku-5-5');
+
+    say('fais une veille sur les artistes comparables');
+    await bridge.tick();
+    // Historique : la question précédente et la réponse sont transmises.
+    expect(provider.requests[1]!.messages.map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+    ]);
+    expect(texts()).toContain('Je lance une veille complète.');
+    expect(texts().at(-1)).toContain('Mission lancée : Veille TikTok');
+    const task = await db.task.findFirstOrThrow({ where: { orgId, agentId } });
+    expect(task.title).toBe('Veille TikTok');
+    // Coût imputé au budget de l'agent.
+    const budget = await db.budget.findFirstOrThrow({
+      where: { orgId, scopeType: 'agent', scopeId: agentId },
+    });
+    expect(budget.usedMicros).toBeGreaterThan(0);
+  });
+
+  it('sans modèle disponible : repli sur une mission', async () => {
+    const bridge = createTelegramBridge(db, {
+      secretKey: KEY,
+      log: () => undefined,
+      fetchImpl: fakeTelegram,
+      chat: createTelegramChat({ db, provider: null, pricing: loadPricing() }),
+    });
+    say('prépare le point de la semaine');
+    await bridge.tick();
+    expect(texts().at(-1)).toContain('Transmis');
+    expect(await db.task.count({ where: { orgId } })).toBe(1);
+  });
+});

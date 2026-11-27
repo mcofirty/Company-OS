@@ -396,3 +396,13 @@ ADR-072 — **Canal Telegram (gratuit) et délégation des recrutements.**
   inchangée.
 - Refus d'un outil de la plateforme : l'explication (et non plus seulement le code) est relayée à
   l'agent pour qu'il corrige sa demande ; jamais pour les connecteurs (contenu externe).
+
+ADR-073 — **Telegram : conversation directe.** Chaque message reçoit une réponse en quelques
+secondes : appel unique au modèle léger (Tier 1), sans outil, avec l'identité et les consignes de
+l'agent, l'état réel de l'entreprise et l'historique récent (`telegram_messages`, remis à zéro par
+`/nouveau`). Pour un vrai travail, le modèle termine par « MISSION: titre | consignes » et une
+mission classique est lancée (outils, budgets, validations), son résultat revenant dans la
+conversation. Le pont Telegram tourne dans le worker, seul processus qui détient la clé du modèle
+(l'API ne fait que les réglages). Coût de chaque réponse imputé aux budgets de l'agent et de
+l'organisation (refus poli si le budget est épuisé) ; repli sur le mode mission si le modèle est
+indisponible.
