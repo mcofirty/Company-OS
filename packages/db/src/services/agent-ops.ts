@@ -300,7 +300,7 @@ export async function recordFeedback(
     orgId: string;
     actor: Actor & { kind: 'user' };
     taskId: string;
-    kind: 'correction' | 'rejet';
+    kind: 'correction' | 'rejet' | 'bravo';
     note: string;
     /** Relancer l'agent avec cette remarque (nouvelle mission « suite »). */
     relaunch?: boolean;
@@ -378,7 +378,7 @@ export async function feedbackMemory(db: Db, orgId: string, agentId: string): Pr
     'Retours de l’humain sur tes livrables précédents (à respecter dans tes prochaines missions) :',
     ...rows.map(
       (r) =>
-        `- ${r.createdAt.toISOString().slice(0, 10)} · ${r.kind === 'rejet' ? 'livrable refusé' : 'correction'} : ${clip(r.note, 300)}`,
+        `- ${r.createdAt.toISOString().slice(0, 10)} · ${r.kind === 'rejet' ? 'livrable refusé' : r.kind === 'bravo' ? 'livrable apprécié (à reproduire)' : 'correction'} : ${clip(r.note, 300)}`,
     ),
   ].join('\n');
 }

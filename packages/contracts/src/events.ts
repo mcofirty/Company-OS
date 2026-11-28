@@ -149,7 +149,7 @@ export const Payloads = {
   'agent.feedback.recorded': z.object({
     agentId: SlugIdSchema,
     taskId: Uuid.nullable(),
-    kind: z.enum(['correction', 'rejet']),
+    kind: z.enum(['correction', 'rejet', 'bravo']),
     note: SafeText,
   }),
   /** Mission en chaîne : progression d'étape en étape, puis validation humaine. */

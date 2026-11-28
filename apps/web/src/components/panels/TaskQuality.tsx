@@ -95,7 +95,8 @@ export function FeedbackBox({
     <div className="feedback-box" data-testid="feedback-box">
       {feedback.map((f, i) => (
         <p key={i} className="muted small">
-          ✎ {f.kind === 'rejet' ? 'Refusé' : 'Correction'} : {f.note}
+          {f.kind === 'bravo' ? '👍 Apprécié' : f.kind === 'rejet' ? '✎ Refusé' : '✎ Correction'} :{' '}
+          {f.note}
         </p>
       ))}
       {caps.giveFeedback &&

@@ -117,6 +117,10 @@ services:
       DEMO_AUTOPILOT: ${DEMO_AUTOPILOT:-false}
       # Seul le worker appelle Claude : la clé n'est pas transmise à l'API ni au cockpit.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Messages vocaux (facultatif) : transcription par une API compatible (Groq par défaut).
+      STT_API_KEY: ${STT_API_KEY:-}
+      STT_API_URL: ${STT_API_URL:-}
+      STT_MODEL: ${STT_MODEL:-}
     # Pas de port HTTP : « vivant » = processus principal présent. Nécessaire car
     # `docker compose up --wait` refuse un conteneur sans healthcheck (selon la version).
     healthcheck:

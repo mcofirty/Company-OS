@@ -198,8 +198,8 @@ export async function markTelegramReplied(db: Db, taskId: string): Promise<void>
   await db.telegramThread.update({ where: { taskId }, data: { repliedAt: new Date() } });
 }
 
-/** Validations en attente demandées depuis le dernier envoi (puis avance le curseur). */
-export async function newTelegramApprovals(db: Db, orgId: string, since: Date) {
+/** Validations en attente demandées après `since` (tous canaux), avec le nom de l'agent. */
+export async function approvalsSince(db: Db, orgId: string, since: Date) {
   const list = await db.approvalRequest.findMany({
     where: { orgId, status: 'pending', requestedAt: { gt: since } },
     orderBy: { requestedAt: 'asc' },
@@ -213,6 +213,12 @@ export async function newTelegramApprovals(db: Db, orgId: string, since: Date) {
       })
     ).map((a) => [a.id, a.name]),
   );
+  return list.map((a) => ({ ...a, agentName: names.get(a.agentId) ?? a.agentId }));
+}
+
+/** Validations en attente demandées depuis le dernier envoi (puis avance le curseur). */
+export async function newTelegramApprovals(db: Db, orgId: string, since: Date) {
+  const list = await approvalsSince(db, orgId, since);
   const last = list.at(-1);
   if (last) {
     await db.telegramLink.update({
@@ -220,10 +226,9 @@ export async function newTelegramApprovals(db: Db, orgId: string, since: Date) {
       data: { lastApprovalAt: last.requestedAt },
     });
   }
-  return list.map((a) => ({ ...a, agentName: names.get(a.agentId) ?? a.agentId }));
+  return list;
 }
 
-/** Résumé pour la commande /statut. */
 export async function telegramStatus(db: Db, orgId: string): Promise<string> {
   const [running, blocked, pending, agents] = await Promise.all([
     db.task.count({ where: { orgId, status: { in: ['queued', 'running', 'waiting_approval'] } } }),
@@ -419,6 +424,8 @@ export async function proposeTelegramMission(
     costCapMicros?: number | null;
     estimateMicros?: number | null;
     followUpOf?: string | null;
+    kind?: 'mission' | 'schedule';
+    scheduleSpec?: Record<string, unknown> | null;
   },
 ): Promise<string> {
   const id = randomUUID();
@@ -433,6 +440,8 @@ export async function proposeTelegramMission(
       costCapMicros: m.costCapMicros ?? null,
       estimateMicros: m.estimateMicros ?? null,
       followUpOf: m.followUpOf ?? null,
+      kind: m.kind ?? 'mission',
+      ...(m.scheduleSpec ? { scheduleSpec: m.scheduleSpec as object } : {}),
     },
   });
   return id;

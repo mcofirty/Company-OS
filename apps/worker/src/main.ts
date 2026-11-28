@@ -3,7 +3,12 @@ import { config } from 'dotenv';
 import { z } from 'zod';
 import { createDb } from '@company-os/db';
 import { loadPricing, parseSecretKey } from '@company-os/policies';
-import { createTelegramBridge, ToolGateway } from '@company-os/tools';
+import {
+  createMailDigest,
+  createTelegramBridge,
+  ToolGateway,
+  transcriberFromEnv,
+} from '@company-os/tools';
 import { createTelegramChat } from './telegram-chat';
 import { createActivities, liveProviderFromEnv } from './activities';
 import { createTemporalWorker, temporalLauncher } from './temporal';
@@ -77,6 +82,8 @@ const telegram = createTelegramBridge(db, {
   secretKey: connectorKey,
   log: (msg, extra) => log(msg, extra ?? {}),
   chat: createTelegramChat({ db, provider: liveProvider, pricing: loadPricing() }),
+  transcribe: transcriberFromEnv(process.env),
+  mailDigest: createMailDigest(db, connectorKey),
 });
 let telegramBusy = false;
 const telegramTimer = connectorKey

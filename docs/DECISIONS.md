@@ -435,3 +435,10 @@ jusqu'à 2 500 jetons, avec deux relances « continue » si le modèle s'arrête
 - Contexte : le dirigeant veut confirmer chaque mission lancée depuis Telegram (coût, portée).
 - Décision : toute mission ou suite de mission issue de Telegram est d'abord enregistrée dans `telegram_pending_missions` (statut `pending`) et proposée avec l'estimation et les boutons « ✅ Lancer / ✖ Annuler » (`ms:<id>:a|r`). Seule la conversation reliée peut décider ; la décision est atomique (double appui sans effet), expire après 24 h, et la tâche est créée avec la clé d'idempotence `tgm:<id>`. La simple discussion reste instantanée.
 - Conséquence : aucun coût de mission sans validation explicite ; migration `20261201090000_telegram_pending_missions`.
+
+## ADR-078 — Messagerie multi-canal : cœur commun + transports
+- Contexte : enrichir le bot (commandes, boutons, briefing, suivi, fichiers, vocal) et l'ouvrir à WhatsApp et Messenger sans dupliquer la logique.
+- Décision : `packages/tools/src/messaging.ts` porte toute la logique (commandes /agents /missions /budget /pause /reprendre /briefing, « @Nom », propositions avec ✏️ Modifier, comptes rendus avec 🔁 Suite / 📄 Document / 👍 / 👎, validations détaillées, briefing quotidien, suivi en direct par édition, livrables en fichier, photo/PDF lus par le modèle, vocal transcrit). Chaque canal n'est qu'un transport (`send`, `edit?`, `ack?`, `sendFile?`, `fetchMedia?`). État par conversation en base (`chat_states`) au lieu de la mémoire du processus. Identifiants de conversation préfixés `wa:` / `fb:` hors Telegram.
+- Récurrentes : le modèle termine par `RECURRENCE: quotidien|hebdo:N|mensuel:N HH:MM | titre | consignes` ; proposition validée puis `saveSchedule` (limite 1 €/exécution, modifiable dans le QG).
+- Vocal : transcription par API compatible OpenAI (`STT_API_KEY`, Groq par défaut, `infra/deploy/set-voice-key.sh`) ; sans clé, refus poliment expliqué. Option réversible, aucun service installé sur le VPS.
+- 👍 : nouveau type de retour `bravo` (« livrable apprécié, à reproduire ») injecté comme les corrections.

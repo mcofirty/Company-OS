@@ -182,56 +182,56 @@ model Tool {
 }
 
 model Task {
-  id             String       @id @db.Uuid
-  orgId          String       @map("org_id") @db.Uuid
-  org            Organization @relation(fields: [orgId], references: [id])
-  kind           String
-  title          String
-  description    String
-  status         String
-  priority       Int          @default(3)
-  agentId        String       @map("agent_id")
-  agent          Agent        @relation(fields: [agentId], references: [id])
-  requesterType  String       @map("requester_type")
-  requesterId    String       @map("requester_id")
-  correlationId  String       @map("correlation_id") @db.Uuid
-  provenance     Provenance
-  idempotencyKey String?      @map("idempotency_key")
-  attempts       Int          @default(0)
-  version        Int          @default(1)
-  createdAt      DateTime     @map("created_at") @db.Timestamptz(3)
-  startedAt      DateTime?    @map("started_at") @db.Timestamptz(3)
-  endedAt        DateTime?    @map("ended_at") @db.Timestamptz(3)
-  resultSummary  String?      @map("result_summary")
+  id              String       @id @db.Uuid
+  orgId           String       @map("org_id") @db.Uuid
+  org             Organization @relation(fields: [orgId], references: [id])
+  kind            String
+  title           String
+  description     String
+  status          String
+  priority        Int          @default(3)
+  agentId         String       @map("agent_id")
+  agent           Agent        @relation(fields: [agentId], references: [id])
+  requesterType   String       @map("requester_type")
+  requesterId     String       @map("requester_id")
+  correlationId   String       @map("correlation_id") @db.Uuid
+  provenance      Provenance
+  idempotencyKey  String?      @map("idempotency_key")
+  attempts        Int          @default(0)
+  version         Int          @default(1)
+  createdAt       DateTime     @map("created_at") @db.Timestamptz(3)
+  startedAt       DateTime?    @map("started_at") @db.Timestamptz(3)
+  endedAt         DateTime?    @map("ended_at") @db.Timestamptz(3)
+  resultSummary   String?      @map("result_summary")
   /// Résultat complet rédigé par l'agent (le résumé des événements reste court).
-  resultText     String?      @map("result_text")
-  resultRef      String?      @map("result_ref")
-  failureCode    String?      @map("failure_code")
+  resultText      String?      @map("result_text")
+  resultRef       String?      @map("result_ref")
+  failureCode     String?      @map("failure_code")
   /// Délégation : tâche parente (DAG, profondeur bornée, cycles refusés côté service).
-  parentTaskId   String?      @map("parent_task_id") @db.Uuid
+  parentTaskId    String?      @map("parent_task_id") @db.Uuid
   /// Niveau de modèle imposé pour cette mission (economy | balanced | quality | auto), sinon null.
-  modelTier      String?      @map("model_tier")
+  modelTier       String?      @map("model_tier")
   /// Reprise automatique après une erreur technique : essais faits, et pas avant cette date.
-  autoRetries    Int          @default(0) @map("auto_retries")
-  notBefore      DateTime?    @map("not_before") @db.Timestamptz(3)
+  autoRetries     Int          @default(0) @map("auto_retries")
+  notBefore       DateTime?    @map("not_before") @db.Timestamptz(3)
   /// Objectif de pôle servi par cette mission ; false pour la mission de planification.
-  objectiveId     String?     @map("objective_id") @db.Uuid
-  objectiveCounts Boolean     @default(true) @map("objective_counts")
+  objectiveId     String?      @map("objective_id") @db.Uuid
+  objectiveCounts Boolean      @default(true) @map("objective_counts")
   /// Contrôle qualité : relecture par un second agent avant restitution.
-  qualityCheck   Boolean      @default(false) @map("quality_check")
-  reviewOf       String?      @map("review_of") @db.Uuid
-  reviewStatus   String?      @map("review_status")
-  reviewNotes    String?      @map("review_notes")
+  qualityCheck    Boolean      @default(false) @map("quality_check")
+  reviewOf        String?      @map("review_of") @db.Uuid
+  reviewStatus    String?      @map("review_status")
+  reviewNotes     String?      @map("review_notes")
   /// Mission en chaîne : chaîne et numéro d'étape.
-  chainId        String?      @map("chain_id") @db.Uuid
-  chainStep      Int?         @map("chain_step")
-  depth          Int          @default(0)
+  chainId         String?      @map("chain_id") @db.Uuid
+  chainStep       Int?         @map("chain_step")
+  depth           Int          @default(0)
   /// Plafond de coût de CETTE exécution (mission récurrente), en micro-USD.
-  costCapMicros  Int?         @map("cost_cap_micros")
+  costCapMicros   Int?         @map("cost_cap_micros")
   /// Mission récurrente d'origine.
-  scheduleId     String?      @map("schedule_id") @db.Uuid
+  scheduleId      String?      @map("schedule_id") @db.Uuid
   /// « Demander une suite » : mission précédente dont celle-ci reprend le résultat.
-  followUpOf     String?      @map("follow_up_of") @db.Uuid
+  followUpOf      String?      @map("follow_up_of") @db.Uuid
 
   runs        AgentRun[]
   invocations ToolInvocation[]
@@ -611,22 +611,22 @@ model Schedule {
 
 /// Notifications de l'organisation (téléphone / email via ntfy) : adresse chiffrée.
 model NotificationSetting {
-  orgId       String   @id @map("org_id") @db.Uuid
+  orgId       String    @id @map("org_id") @db.Uuid
   /// URL du sujet ntfy (https://ntfy.sh/mon-sujet-secret), chiffrée (AES-256-GCM).
-  urlSealed   String   @map("url_sealed")
+  urlSealed   String    @map("url_sealed")
   /// Jeton d'accès ntfy facultatif, chiffré.
-  tokenSealed String?  @map("token_sealed")
+  tokenSealed String?   @map("token_sealed")
   /// Email de transfert facultatif (fonction email de ntfy).
   email       String?
   /// Événements notifiés : approval, completed, failed, schedule
   events      String[]
-  enabled     Boolean  @default(true)
+  enabled     Boolean   @default(true)
   /// Rapport du matin : heure locale d'envoi, fuseau, dernier envoi (un seul par jour).
-  dailyHour   Int      @default(8) @map("daily_hour")
-  timezone    String   @default("Europe/Paris")
+  dailyHour   Int       @default(8) @map("daily_hour")
+  timezone    String    @default("Europe/Paris")
   lastDailyAt DateTime? @map("last_daily_at") @db.Timestamptz(3)
-  updatedBy   String   @map("updated_by")
-  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy   String    @map("updated_by")
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@map("notification_settings")
 }
@@ -703,33 +703,36 @@ model MissionChain {
 
 /// Canal Telegram : un bot (jeton chiffré) relié à UNE conversation (celle qui a envoyé le code).
 model TelegramLink {
-  orgId          String    @id @map("org_id") @db.Uuid
+  orgId          String   @id @map("org_id") @db.Uuid
   /// Jeton du bot (@BotFather), chiffré (AES-256-GCM). Jamais renvoyé ni journalisé.
-  tokenSealed    String    @map("token_sealed")
-  botName        String?   @map("bot_name")
+  tokenSealed    String   @map("token_sealed")
+  botName        String?  @map("bot_name")
   /// Agent qui reçoit les messages.
-  agentId        String?   @map("agent_id")
+  agentId        String?  @map("agent_id")
   /// Conversation autorisée (fixée par le premier message contenant le code).
-  chatId         String?   @map("chat_id")
-  linkCode       String    @map("link_code")
+  chatId         String?  @map("chat_id")
+  linkCode       String   @map("link_code")
   /// Dernier update_id traité (getUpdates).
-  updateOffset   BigInt    @default(0) @map("update_offset")
-  enabled        Boolean   @default(true)
+  updateOffset   BigInt   @default(0) @map("update_offset")
+  enabled        Boolean  @default(true)
   /// Validations demandées après cette date : envoyées dans Telegram.
-  lastApprovalAt DateTime  @default(now()) @map("last_approval_at") @db.Timestamptz(3)
-  updatedBy      String    @map("updated_by")
-  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  lastApprovalAt DateTime @default(now()) @map("last_approval_at") @db.Timestamptz(3)
+  updatedBy      String   @map("updated_by")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@map("telegram_links")
 }
 
 /// Mission créée depuis Telegram : la réponse est renvoyée dans la conversation une fois terminée.
 model TelegramThread {
-  taskId    String    @id @map("task_id") @db.Uuid
-  orgId     String    @map("org_id") @db.Uuid
-  chatId    String    @map("chat_id")
-  repliedAt DateTime? @map("replied_at") @db.Timestamptz(3)
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  taskId            String    @id @map("task_id") @db.Uuid
+  orgId             String    @map("org_id") @db.Uuid
+  chatId            String    @map("chat_id")
+  repliedAt         DateTime? @map("replied_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Suivi en direct : message de progression (édité pendant la mission).
+  progressMessageId String?   @map("progress_message_id")
+  progressText      String?   @map("progress_text")
 
   @@index([orgId, repliedAt])
   @@map("telegram_threads")
@@ -753,23 +756,82 @@ model TelegramMessage {
 
 /// Mission proposée sur Telegram, lancée seulement après « ✅ Lancer » du dirigeant.
 model TelegramPendingMission {
-  id            String    @id @db.Uuid
-  orgId         String    @map("org_id") @db.Uuid
-  chatId        String    @map("chat_id")
-  agentId       String    @map("agent_id")
-  title         String
-  instructions  String
-  costCapMicros Int?      @map("cost_cap_micros")
-  estimateMicros Int?     @map("estimate_micros")
+  id             String    @id @db.Uuid
+  orgId          String    @map("org_id") @db.Uuid
+  chatId         String    @map("chat_id")
+  agentId        String    @map("agent_id")
+  title          String
+  instructions   String
+  costCapMicros  Int?      @map("cost_cap_micros")
+  estimateMicros Int?      @map("estimate_micros")
+  /// mission | schedule (mission récurrente)
+  kind           String    @default("mission")
+  scheduleSpec   Json?     @map("schedule_spec")
   /// Suite d'une mission terminée (sinon nouvelle mission).
-  followUpOf    String?   @map("follow_up_of")
+  followUpOf     String?   @map("follow_up_of")
   /// pending | launched | cancelled | expired
-  status        String    @default("pending")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  decidedAt     DateTime? @map("decided_at") @db.Timestamptz(3)
+  status         String    @default("pending")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(3)
 
   @@index([orgId, chatId, status])
   @@map("telegram_pending_missions")
+}
+
+/// État d'une conversation de messagerie (clé : identifiant de conversation, préfixé hors Telegram).
+model ChatState {
+  chatId         String   @id @map("chat_id")
+  orgId          String   @map("org_id") @db.Uuid
+  /// Agent courant (sinon celui du canal).
+  agentId        String?  @map("agent_id")
+  /// Saisie attendue : edit:<proposition> | suite:<mission> | avis:<mission>
+  awaiting       String?
+  /// Prochain message = nouvelle mission (pas une suite).
+  fresh          Boolean  @default(false)
+  /// Briefing du matin : heure locale (null = désactivé).
+  briefingHour   Int?     @default(8) @map("briefing_hour")
+  briefingTz     String   @default("Europe/Paris") @map("briefing_tz")
+  lastBriefingOn String?  @map("last_briefing_on")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@index([orgId])
+  @@map("chat_states")
+}
+
+/// WhatsApp / Messenger (API Meta) : identifiants chiffrés, conversation reliée par code.
+model ChannelLink {
+  id             String   @id @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  /// whatsapp | messenger
+  channel        String
+  /// { accessToken, appSecret } chiffrés (AES-256-GCM). Jamais renvoyés ni journalisés.
+  configSealed   String   @map("config_sealed")
+  /// Identifiant du numéro WhatsApp ou de la page Facebook.
+  accountId      String   @map("account_id")
+  verifyToken    String   @map("verify_token")
+  linkCode       String   @map("link_code")
+  chatId         String?  @map("chat_id")
+  agentId        String?  @map("agent_id")
+  enabled        Boolean  @default(true)
+  lastApprovalAt DateTime @default(now()) @map("last_approval_at") @db.Timestamptz(3)
+  updatedBy      String   @map("updated_by")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([orgId, channel])
+  @@map("channel_links")
+}
+
+/// Messages reçus par webhook (API), traités par le worker.
+model ChannelInbox {
+  id          String    @id @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  channel     String
+  payload     Json
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  @@index([processedAt, receivedAt])
+  @@map("channel_inbox")
 }
 
 /// Boîte mail reliée (Gmail via mot de passe d'application : IMAP pour lire, SMTP pour envoyer).

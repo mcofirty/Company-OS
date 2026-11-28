@@ -7,3 +7,5 @@ export * from './endpoint';
 export * from './telegram';
 export * from './mail';
 export * from './telegram-format';
+export * from './messaging';
+export * from './messaging-extras';

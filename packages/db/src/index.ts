@@ -29,3 +29,4 @@ export * from './services/notifications';
 export * from './services/org';
 export * from './services/insights';
 export * from './services/agent-ops';
+export * from './services/messaging';
