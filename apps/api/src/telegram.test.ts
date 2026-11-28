@@ -207,6 +207,34 @@ describe('canal Telegram', () => {
       },
     });
     await telegram.tick();
+    // Envoi d'email : le message de validation montre destinataire, objet et texte complet.
+    await db.approvalRequest.create({
+      data: {
+        id: randomUUID(),
+        orgId,
+        kind: 'tool_action',
+        agentId,
+        toolId: 'gmail',
+        action: 'send_email',
+        riskReason: 'Action externe : validation humaine requise.',
+        safePreview: {
+          tool: 'gmail',
+          action: 'send_email',
+          to: 'client@exemple.fr',
+          subject: 'Devis',
+          body: 'Bonjour, ' + 'voici le détail. '.repeat(60) + 'FIN',
+        },
+        payload: {},
+        idempotencyKey: 'ap-mail',
+        requestedAt: new Date(),
+        deadlineAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    await telegram.tick();
+    const mail = texts().find((t) => t.includes('📧 À : client@exemple.fr'))!;
+    expect(mail).toContain('📝 Objet : Devis');
+    expect(mail).toContain('FIN');
+
     const ap = await db.approvalRequest.findFirstOrThrow({ where: { orgId, kind: 'agent_hire' } });
     expect(ap).toMatchObject({ status: 'approved', decisionReason: 'Validé depuis Telegram' });
     expect(await db.agent.count({ where: { orgId, name: 'Iris' } })).toBe(1);

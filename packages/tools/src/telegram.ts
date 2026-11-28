@@ -31,6 +31,18 @@ import { formatMissionLaunch, formatMissionOutcome } from './telegram-format';
  *   l'administrateur qui a configuré le canal, comme les boutons de notification).
  * Seule la conversation reliée par le code est écoutée ; le jeton n'apparaît jamais dans les logs.
  */
+/** Libellés des champs affichés dans une demande de validation. */
+const PREVIEW_LABELS: Record<string, string> = {
+  to: '📧 À',
+  subject: '📝 Objet',
+  body: '📄 Texte',
+  inReplyTo: '↩️ En réponse à',
+  title: '📌 Titre',
+  content: '📄 Contenu',
+  text: '📄 Texte',
+  url: '🔗 Lien',
+};
+
 /** Signal d'une décision au workflow en attente (facultatif : le workflow interroge aussi). */
 export type TelegramApprovalSignal = (
   workflowId: string,
@@ -332,7 +344,7 @@ export function createTelegramBridge(
       p.chatId,
       [
         `📝 ${p.followUpOf ? 'Suite de mission proposée' : 'Mission proposée'} : ${p.title}`,
-        brief.length > 500 ? `${brief.slice(0, 500)}…` : brief,
+        `🎯 Consigne : ${brief}`,
         p.estimate ?? '',
         'Je la lance ?',
       ]
@@ -541,10 +553,15 @@ export function createTelegramBridge(
             a.kind === 'agent_hire'
               ? `Recrutement : ${String((a.safePreview as Record<string, unknown>)['name'] ?? '')} · ${String((a.safePreview as Record<string, unknown>)['title'] ?? '')}`
               : `${a.toolId ?? ''} · ${a.action ?? ''}`;
+          // Détail complet de ce qui sera fait (destinataire, objet, texte…), secrets masqués.
+          const preview = Object.entries((a.safePreview ?? {}) as Record<string, unknown>)
+            .filter(([k]) => !['tool', 'action', 'mode'].includes(k))
+            .map(([k, v]) => `${PREVIEW_LABELS[k] ?? k} : ${String(v)}`)
+            .join('\n');
           await send(
             token,
             link.chatId,
-            `🔔 Validation demandée par ${a.agentName}\n${what}\n\n${a.riskReason}`,
+            `🔔 Validation demandée par ${a.agentName}\n${what}\n\n${a.riskReason}${a.kind === 'agent_hire' || !preview ? '' : `\n\n${preview}`}`,
             {
               reply_markup: {
                 inline_keyboard: [

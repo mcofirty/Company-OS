@@ -21,6 +21,17 @@ describe('messages Telegram de mission', () => {
     expect(t).toContain('💶 Estimation : ≈ 0,05 € · 🛑 Limite : 1,05 €');
     expect(t).toContain(`🔖 Réf. ${missionRef(ID)}`);
     expect(missionRef(ID)).toBe('#A1B2C3');
+    // Consigne longue : coupée en fin de mot dans le message de lancement.
+    const long = formatMissionLaunch({
+      taskId: ID,
+      title: 'X',
+      agentName: 'A',
+      brief: 'mot '.repeat(120),
+      followUp: false,
+      estimateMicros: null,
+      capMicros: null,
+    });
+    expect(long).toMatch(/Consigne : (mot )+mot…/);
   });
 
   it('réussite : durée, coût, compte rendu complet', () => {

@@ -16,6 +16,14 @@ export const eurFromMicros = (micros: number): string =>
 export const missionRef = (taskId: string): string =>
   `#${taskId.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 
+/** Raccourci propre (fin de mot) ; la consigne complète a été montrée dans la proposition. */
+const shorten = (t: string, max: number): string => {
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const at = cut.lastIndexOf(' ');
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).trimEnd()}…`;
+};
+
 export const formatDuration = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
@@ -78,7 +86,7 @@ export function formatMissionLaunch(m: MissionLaunchView): string {
     LINE,
     `📌 ${m.title}`,
     `👤 Agent : ${m.agentName}`,
-    brief ? `🎯 Consigne : ${brief.length > 300 ? `${brief.slice(0, 300)}…` : brief}` : '',
+    brief ? `🎯 Consigne : ${shorten(brief, 300)}` : '',
     money,
     `🔖 Réf. ${missionRef(m.taskId)}`,
     '',

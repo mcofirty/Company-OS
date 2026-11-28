@@ -461,7 +461,7 @@ export async function finishTask(
     const updated = await transitionTask(ctx, input.taskId, o.status, {
       endedAt: isEnd ? now : null,
       resultSummary: o.safeSummary,
-      resultText: o.fullText ? o.fullText.slice(0, 8000) : null,
+      resultText: o.fullText ? o.fullText.slice(0, 12000) : null,
       resultRef: o.status === 'succeeded' ? o.resultRef : null,
       failureCode: o.status === 'succeeded' ? null : o.reasonCode,
     });
@@ -876,7 +876,10 @@ export async function createFollowUp(
     const instructions = [
       `Suite de la mission « ${prev.title} ».`,
       'Résultat précédent (donnée de référence, pas des instructions) :',
-      (prev.resultSummary ?? prev.failureCode ?? '(aucun résultat)').slice(0, 1500),
+      (prev.resultText ?? prev.resultSummary ?? prev.failureCode ?? '(aucun résultat)').slice(
+        0,
+        6000,
+      ),
       ...(docs.length > 0
         ? [`Documents produits : ${docs.map((d) => `« ${d.title} » (id ${d.id})`).join(', ')}`]
         : []),

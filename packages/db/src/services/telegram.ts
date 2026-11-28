@@ -258,7 +258,7 @@ export async function appendTelegramMessage(
       orgId: m.orgId,
       chatId: m.chatId,
       role: m.role,
-      text: m.text.slice(0, 8000),
+      text: m.text.slice(0, 16000),
       model: m.model ?? null,
       costMicros: m.costMicros ?? null,
     },

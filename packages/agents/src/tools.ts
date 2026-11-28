@@ -16,7 +16,7 @@ export function parseToolName(name: string): { toolId: string; action: string } 
 export const AgentResultSchema = z
   .object({
     status: z.enum(['completed', 'blocked', 'needs_approval', 'failed']),
-    summary: z.string().min(1).max(3000),
+    summary: z.string().min(1).max(12000),
     verifiedFacts: z
       .array(z.object({ claim: z.string().max(500), sourceRef: z.string().max(200) }).strict())
       .max(20),
@@ -38,7 +38,11 @@ const submitResultDef: LlmToolDef = {
     type: 'object',
     properties: {
       status: { type: 'string', enum: ['completed', 'blocked', 'needs_approval', 'failed'] },
-      summary: { type: 'string', description: 'Résumé factuel (pas de raisonnement interne).' },
+      summary: {
+        type: 'string',
+        description:
+          'Compte rendu complet remis au dirigeant (tout le contenu utile, jusqu’à 12 000 caractères ; pas de raisonnement interne).',
+      },
       verifiedFacts: {
         type: 'array',
         items: {
