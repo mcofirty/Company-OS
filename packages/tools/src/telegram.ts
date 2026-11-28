@@ -334,7 +334,7 @@ export function createTelegramBridge(
   ): Promise<void> => {
     const q = u.callback_query!;
     const chatId = q.message ? String(q.message.chat.id) : '';
-    if (q.data === 'gm:grant' && chatId === link.chatId) {
+    if (q.data === 'gm:grant' && chatId === link.chatId && link.agentId) {
       // Décision du dirigeant (conversation reliée par code) : l'agent ne s'accorde rien lui-même.
       try {
         await addAgentCatalogTool(db, {

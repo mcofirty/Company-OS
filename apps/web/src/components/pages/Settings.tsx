@@ -32,7 +32,14 @@ const EVENT_LABEL: Record<NotifyEvent, string> = {
 const errText = (e: unknown) => (e instanceof ApiFailure ? e.message : 'Erreur inattendue');
 
 export type SettingsSection =
-  'connectors' | 'notifications' | 'telegram' | 'budgets' | 'costs' | 'appearance' | 'server';
+  | 'connectors'
+  | 'notifications'
+  | 'telegram'
+  | 'gmail'
+  | 'budgets'
+  | 'costs'
+  | 'appearance'
+  | 'server';
 
 /** Page « Réglages » : connecteurs, notifications, budgets, apparence. */
 export function SettingsPage({
