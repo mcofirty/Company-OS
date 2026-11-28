@@ -20,6 +20,7 @@ import {
   type Db,
 } from '@company-os/db';
 import { openSecret } from '@company-os/policies';
+import { formatMissionLaunch, formatMissionOutcome } from './telegram-format';
 
 /**
  * Pont Telegram (sans adresse publique : interrogation getUpdates toutes les quelques secondes).
@@ -55,6 +56,8 @@ export type TelegramChat = (input: {
     costCapMicros?: number;
     /** Estimation lisible (jetons, coût, plafond), affichée avant le lancement. */
     estimate?: string;
+    /** Coût estimé (micro-dollars), repris dans le message « MISSION LANCÉE ». */
+    estimateMicros?: number;
   } | null;
   model?: string | null;
   costMicros?: number | null;
@@ -264,6 +267,7 @@ export function createTelegramBridge(
             title: answer.mission.title,
             instructions: `${answer.mission.instructions.slice(0, 3800)}\n\n(Demande du dirigeant sur Telegram : « ${text.slice(0, 300)} ». Résultat concis, adapté à une messagerie.)`,
             costCapMicros: answer.mission.costCapMicros ?? null,
+            estimateMicros: answer.mission.estimateMicros ?? null,
             estimate: answer.mission.estimate ?? null,
             followUpOf: null,
           });
@@ -293,6 +297,7 @@ export function createTelegramBridge(
         ? text.slice(0, 2500)
         : `Message reçu du dirigeant sur Telegram (réponds de façon concise, adaptée à une messagerie) :\n${text.slice(0, 3500)}`,
       costCapMicros: null,
+      estimateMicros: null,
       estimate: null,
       followUpOf: recent ? prev.id : null,
     });
@@ -307,6 +312,7 @@ export function createTelegramBridge(
     title: string;
     instructions: string;
     costCapMicros: number | null;
+    estimateMicros: number | null;
     estimate: string | null;
     followUpOf: string | null;
   }): Promise<void> => {
@@ -317,6 +323,7 @@ export function createTelegramBridge(
       title: p.title,
       instructions: p.instructions,
       costCapMicros: p.costCapMicros,
+      estimateMicros: p.estimateMicros,
       followUpOf: p.followUpOf,
     });
     const brief = p.instructions.split('\n\n(Demande du dirigeant')[0]!.replace(/\s+/g, ' ').trim();
@@ -397,7 +404,23 @@ export function createTelegramBridge(
       await recordTelegramThread(db, { orgId: link.orgId, taskId: task.id, chatId });
       await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: '🚀 Lancée' });
       await mark('✅ Validée');
-      await send(token, chatId, `🚀 Mission lancée : ${task.title}\nJe t’envoie le résultat ici.`);
+      const agent = await db.agent.findFirst({
+        where: { id: task.agentId ?? m.agentId, orgId: link.orgId },
+        select: { name: true },
+      });
+      await send(
+        token,
+        chatId,
+        formatMissionLaunch({
+          taskId: task.id,
+          title: task.title,
+          agentName: agent?.name ?? 'L’agent',
+          brief: m.instructions.split('\n\n(Demande du dirigeant')[0]!,
+          followUp: !!m.followUpOf,
+          estimateMicros: m.estimateMicros,
+          capMicros: m.costCapMicros,
+        }),
+      );
     } catch (e) {
       const msg = e instanceof DomainError ? e.message : 'erreur inattendue';
       await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: 'Non lancée' });
@@ -502,13 +525,7 @@ export function createTelegramBridge(
         if (!link.chatId) continue;
         // 2. Réponses des missions terminées.
         for (const r of await telegramRepliesDue(db, link.orgId)) {
-          const head =
-            r.status === 'succeeded'
-              ? `✅ ${r.agentName} — ${r.title}`
-              : r.status === 'cancelled'
-                ? `✖ Mission annulée — ${r.title}`
-                : `⚠️ ${r.agentName} est bloqué — ${r.title} (${r.failureCode ?? r.status})`;
-          const body = `${head}\n\n${r.result ?? ''}`.trim();
+          const body = formatMissionOutcome(r);
           await send(token, r.chatId, body);
           await appendTelegramMessage(db, {
             orgId: link.orgId,

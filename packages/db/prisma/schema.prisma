@@ -760,6 +760,7 @@ model TelegramPendingMission {
   title         String
   instructions  String
   costCapMicros Int?      @map("cost_cap_micros")
+  estimateMicros Int?     @map("estimate_micros")
   /// Suite d'une mission terminée (sinon nouvelle mission).
   followUpOf    String?   @map("follow_up_of")
   /// pending | launched | cancelled | expired

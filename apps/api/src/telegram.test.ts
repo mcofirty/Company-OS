@@ -154,7 +154,7 @@ describe('canal Telegram', () => {
     const task = await db.task.findFirstOrThrow({ where: { orgId, agentId } });
     expect(task).toMatchObject({ kind: 'custom', requesterType: 'user' });
     expect(await db.task.count({ where: { orgId } })).toBe(1);
-    expect(texts().some((t) => t.includes('Mission lancée'))).toBe(true);
+    expect(texts().some((t) => t.startsWith('🚀 MISSION LANCÉE'))).toBe(true);
 
     // Rejeu du même update (offset non avancé) : pas de doublon.
     await db.task.update({
@@ -166,6 +166,7 @@ describe('canal Telegram', () => {
       },
     });
     await telegram.tick();
+    expect(texts().at(-1)).toContain('✅ MISSION RÉUSSIE');
     expect(texts().at(-1)).toContain('Semaine : 3 missions réussies.');
     expect(await db.task.count({ where: { orgId } })).toBe(1);
 

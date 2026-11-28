@@ -143,6 +143,7 @@ export function createTelegramChat(deps: {
         title,
         instructions,
         costCapMicros: e.capMicros,
+        estimateMicros: e.costMicros,
         estimate: `💶 Estimation : ≈ ${e.tokens.toLocaleString('fr-FR')} tokens (${e.tierLabel}), ≈ ${eur(e.costMicros)} — ${e.basis}.\n🛑 Limite fixée : ${eur(e.capMicros)} (la mission s’arrête si elle la dépasse).`,
       };
     }

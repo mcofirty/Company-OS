@@ -166,6 +166,17 @@ export async function telegramRepliesDue(db: Db, orgId: string) {
     where: { orgId, id: { in: threads.map((t) => t.taskId) }, status: { in: FINISHED } },
     include: { agent: { select: { name: true } } },
   });
+  // Coût réel de chaque mission (somme des appels au modèle de ses exécutions).
+  const usage = tasks.length
+    ? await db.llmUsage.findMany({
+        where: { orgId, agentRun: { taskId: { in: tasks.map((t) => t.id) } } },
+        select: { costMicros: true, agentRun: { select: { taskId: true } } },
+      })
+    : [];
+  const cost = new Map<string, number>();
+  for (const u of usage) {
+    cost.set(u.agentRun.taskId, (cost.get(u.agentRun.taskId) ?? 0) + (u.costMicros ?? 0));
+  }
   return tasks.map((task) => ({
     chatId: threads.find((t) => t.taskId === task.id)!.chatId,
     taskId: task.id,
@@ -174,6 +185,12 @@ export async function telegramRepliesDue(db: Db, orgId: string) {
     result: task.resultText ?? task.resultSummary,
     failureCode: task.failureCode,
     agentName: task.agent?.name ?? 'L’agent',
+    durationMs:
+      task.endedAt && (task.startedAt ?? task.createdAt)
+        ? task.endedAt.getTime() - (task.startedAt ?? task.createdAt).getTime()
+        : null,
+    costMicros: cost.has(task.id) ? cost.get(task.id)! : null,
+    capMicros: task.costCapMicros,
   }));
 }
 
@@ -400,6 +417,7 @@ export async function proposeTelegramMission(
     title: string;
     instructions: string;
     costCapMicros?: number | null;
+    estimateMicros?: number | null;
     followUpOf?: string | null;
   },
 ): Promise<string> {
@@ -413,6 +431,7 @@ export async function proposeTelegramMission(
       title: m.title.slice(0, 120),
       instructions: m.instructions.slice(0, 6000),
       costCapMicros: m.costCapMicros ?? null,
+      estimateMicros: m.estimateMicros ?? null,
       followUpOf: m.followUpOf ?? null,
     },
   });

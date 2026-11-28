@@ -140,7 +140,9 @@ describe('Telegram — conversation directe', () => {
     expect(await db.task.count({ where: { orgId } })).toBe(0);
     press('a');
     await bridge.tick();
-    expect(texts().at(-1)).toContain('Mission lancée : Veille TikTok');
+    expect(texts().at(-1)).toContain('🚀 MISSION LANCÉE');
+    expect(texts().at(-1)).toContain('📌 Veille TikTok');
+    expect(texts().at(-1)).toContain('🛑 Limite');
     // Estimation annoncée (jetons, coût) et plafond = estimation + 1 €.
     expect(launched).toMatch(/Estimation : ≈ [\d\s\u202f]+ tokens/);
     expect(launched).toContain('Limite fixée');
