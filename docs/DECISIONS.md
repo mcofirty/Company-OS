@@ -442,3 +442,9 @@ jusqu'à 2 500 jetons, avec deux relances « continue » si le modèle s'arrête
 - Récurrentes : le modèle termine par `RECURRENCE: quotidien|hebdo:N|mensuel:N HH:MM | titre | consignes` ; proposition validée puis `saveSchedule` (limite 1 €/exécution, modifiable dans le QG).
 - Vocal : transcription par API compatible OpenAI (`STT_API_KEY`, Groq par défaut, `infra/deploy/set-voice-key.sh`) ; sans clé, refus poliment expliqué. Option réversible, aucun service installé sur le VPS.
 - 👍 : nouveau type de retour `bravo` (« livrable apprécié, à reproduire ») injecté comme les corrections.
+
+## ADR-079 — WhatsApp et Messenger par l'API officielle de Meta
+- Contexte : le dirigeant veut parler à ses agents depuis WhatsApp et Messenger, sans passerelle payante.
+- Décision : WhatsApp Cloud API et Messenger Send API (Graph API v21). L'API reçoit les webhooks sur `/hooks/meta/:channel/:orgId` (hors /v1, public) : vérification `hub.verify_token` (jeton aléatoire par canal) et signature `X-Hub-Signature-256` (HMAC du corps brut avec la clé secrète de l'app) obligatoires ; le contenu est seulement stocké (`channel_inbox`). Le worker (seul à disposer du modèle) traite la file avec le cœur commun (ADR-078). Jeton d'accès et clé secrète chiffrés (`channel_links.config_sealed`), vérifiés auprès de Meta à l'enregistrement, jamais renvoyés. Conversation reliée par code, comme Telegram ; inconnus refusés.
+- Boutons : WhatsApp ≤ 3 → boutons de réponse, sinon liste (≤ 10) ; Messenger → réponses rapides (≤ 13). Pas d'édition de message (pas de suivi en direct sur ces canaux).
+- Limite : Meta n'autorise un message de l'entreprise que dans les 24 h suivant le dernier message de la personne (hors modèles payants). Erreur « fenêtre fermée » → compte rendu non réessayé (consultable dans le QG), journalisé.

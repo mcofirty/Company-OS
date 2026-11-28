@@ -32,7 +32,11 @@ export type AppConnect =
   | { kind: 'mcp-url'; urlLabel: string; urlHelp: string; docs: string; example: string }
   | { kind: 'via'; gateways: ('zapier' | 'make' | 'n8n')[]; hint: string }
   /** Canal intégré au QG (réglé dans Réglages), sans passerelle. */
-  | { kind: 'channel'; settings: 'telegram' | 'gmail'; hint: string }
+  | {
+      kind: 'channel';
+      settings: 'telegram' | 'gmail' | 'whatsapp' | 'messenger';
+      hint: string;
+    }
   | { kind: 'custom' };
 
 export interface AppPreset {
@@ -255,15 +259,38 @@ export const APP_CATALOG: AppPreset[] = [
     },
   },
 
-  via(
-    'whatsapp',
-    'WhatsApp',
-    'communication',
-    '#25D366',
-    'Envoyer et recevoir des messages WhatsApp.',
-    ['whatsapp'],
-    'siWhatsapp',
-  ),
+  {
+    ...via(
+      'whatsapp',
+      'WhatsApp',
+      'communication',
+      '#25D366',
+      'Parler à ton agent sur WhatsApp, valider ses missions.',
+      ['whatsapp'],
+      'siWhatsapp',
+    ),
+    connect: {
+      kind: 'channel',
+      settings: 'whatsapp',
+      hint: 'Canal intégré (API officielle WhatsApp de Meta, gratuite pour répondre à tes messages) : écris à ton agent, reçois ses comptes rendus et valide avec des boutons. Aucune passerelle nécessaire.',
+    },
+  },
+  {
+    ...via(
+      'messenger',
+      'Messenger',
+      'communication',
+      '#0084FF',
+      'Parler à ton agent sur Messenger, valider ses missions.',
+      ['messenger', 'facebook_messenger'],
+      'siMessenger',
+    ),
+    connect: {
+      kind: 'channel',
+      settings: 'messenger',
+      hint: 'Canal intégré (API officielle Messenger de Meta, gratuite) : écris à ton agent depuis Messenger, reçois ses comptes rendus et valide avec des boutons. Aucune passerelle nécessaire.',
+    },
+  },
   via('linkedin', 'LinkedIn', 'ventes & marketing', '#0A66C2', 'Publier, suivre les prospects.', [
     'linkedin',
   ]),

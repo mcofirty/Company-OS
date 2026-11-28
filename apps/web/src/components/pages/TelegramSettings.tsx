@@ -177,8 +177,10 @@ export function TelegramSettings({
         </p>
       )}
       <p className="muted small">
-        Dans Telegram : écris ta demande normalement · <code>/statut</code> état de l’entreprise ·{' '}
-        <code>/nouveau</code> nouvelle mission · <code>/aide</code>.
+        Dans Telegram : écris ta demande normalement (ou envoie une photo, un PDF, un vocal) ·{' '}
+        <code>/agents</code> choisir l’agent · <code>@Nom</code> parler à un autre agent ·{' '}
+        <code>/missions</code> en cours · <code>/budget</code> · <code>/briefing 8</code> briefing
+        du matin · <code>/pause</code> · <code>/nouveau</code> · <code>/aide</code>.
       </p>
     </div>
   );

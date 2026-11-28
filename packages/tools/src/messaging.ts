@@ -50,6 +50,12 @@ import {
  * briefing du matin et suivi en direct. Chaque canal fournit un transport (envoi, boutons,
  * édition si possible) et ne transmet ici que les messages de la conversation reliée par code.
  */
+/**
+ * Le canal refuse d'écrire à cette personne pour l'instant (WhatsApp / Messenger : plus de 24 h
+ * sans message de sa part). Inutile de réessayer : le contenu reste consultable dans le QG.
+ */
+export class ChannelClosedError extends Error {}
+
 export interface ChatButton {
   text: string;
   data: string;
@@ -1134,11 +1140,19 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       if (!mine(r.chatId)) continue;
       const body = formatMissionOutcome(r);
       const ok = r.status === 'succeeded';
-      await t.send(
-        r.chatId,
-        body,
-        r.status === 'cancelled' ? undefined : outcomeButtons(r.taskId, ok),
-      );
+      try {
+        await t.send(
+          r.chatId,
+          body,
+          r.status === 'cancelled' ? undefined : outcomeButtons(r.taskId, ok),
+        );
+      } catch (e) {
+        // Fenêtre de 24 h fermée (WhatsApp, Messenger) : le compte rendu reste dans le QG.
+        if (!(e instanceof ChannelClosedError)) throw e;
+        cfg.log('messagerie : compte rendu non remis (fenêtre fermée)', { taskId: r.taskId });
+        await markTelegramReplied(db, r.taskId);
+        continue;
+      }
       for (const d of ok ? await taskDocuments(db, ctx.orgId, r.taskId) : []) {
         if (t.sendFile) {
           await t

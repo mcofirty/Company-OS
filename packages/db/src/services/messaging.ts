@@ -351,33 +351,35 @@ export async function saveChannelLink(
     throw new DomainError('VALIDATION_ERROR', 'Jeton d’accès et clé secrète requis');
   }
   const accountChanged = prev && prev.accountId !== input.accountId;
-  const row = await db.channelLink.upsert({
-    where: { orgId_channel: { orgId: input.orgId, channel: input.channel } },
-    create: {
-      id: randomUUID(),
-      orgId: input.orgId,
-      channel: input.channel,
-      configSealed: input.configSealed!,
-      accountId: input.accountId,
-      verifyToken: randomBytes(18).toString('base64url'),
-      linkCode: randomBytes(4).toString('hex').toUpperCase(),
-      agentId: input.agentId,
-      enabled: input.enabled,
-      updatedBy: `user:${input.actorId}`,
-    },
-    update: {
-      ...(input.configSealed ? { configSealed: input.configSealed } : {}),
-      accountId: input.accountId,
-      agentId: input.agentId,
-      enabled: input.enabled,
-      updatedBy: `user:${input.actorId}`,
-      updatedAt: new Date(),
-      // Autre compte : la conversation doit être reliée à nouveau.
-      ...(accountChanged
-        ? { chatId: null, linkCode: randomBytes(4).toString('hex').toUpperCase() }
-        : {}),
-    },
-  });
+  const code = (): string => randomBytes(4).toString('hex').toUpperCase();
+  const row = prev
+    ? await db.channelLink.update({
+        where: { id: prev.id },
+        data: {
+          ...(input.configSealed ? { configSealed: input.configSealed } : {}),
+          accountId: input.accountId,
+          agentId: input.agentId,
+          enabled: input.enabled,
+          updatedBy: `user:${input.actorId}`,
+          updatedAt: new Date(),
+          // Autre compte : la conversation doit être reliée à nouveau.
+          ...(accountChanged ? { chatId: null, linkCode: code() } : {}),
+        },
+      })
+    : await db.channelLink.create({
+        data: {
+          id: randomUUID(),
+          orgId: input.orgId,
+          channel: input.channel,
+          configSealed: input.configSealed!,
+          accountId: input.accountId,
+          verifyToken: randomBytes(18).toString('base64url'),
+          linkCode: code(),
+          agentId: input.agentId,
+          enabled: input.enabled,
+          updatedBy: `user:${input.actorId}`,
+        },
+      });
   return linkView(row);
 }
 

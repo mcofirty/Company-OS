@@ -21,6 +21,7 @@ import { registerConnectors } from './routes/connectors';
 import { registerNotifications } from './routes/notifications';
 import { registerTelegram } from './routes/telegram';
 import { registerMail } from './routes/mail';
+import { registerChannels } from './routes/channels';
 import {
   createTelegramBridge,
   gmailClient,
@@ -65,6 +66,8 @@ export interface AppOptions {
   /** Interroge Telegram toutes les 3 s (canal Telegram). */
   telegramPolling?: boolean;
   telegramFetch?: typeof fetch;
+  /** Graph API de Meta (tests). */
+  metaFetch?: typeof fetch;
   /** Accès Gmail (remplaçable dans les tests). */
   mailClient?: MailClient;
   /** Requêtes /v1 par minute et par client (IP). Défaut 1200. */
@@ -222,6 +225,12 @@ export async function buildApp(opts: AppOptions): Promise<{
     db,
     opts.connectors ?? { secretKey: null, allowPrivateNetwork: false },
     opts.mailClient ?? gmailClient,
+  );
+  registerChannels(
+    app,
+    db,
+    opts.connectors ?? { secretKey: null, allowPrivateNetwork: false },
+    opts.metaFetch,
   );
   // Canal Telegram : un cycle à la fois, toutes les 3 s.
   let telegramBusy = false;

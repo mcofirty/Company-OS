@@ -5,6 +5,7 @@ import { createDb } from '@company-os/db';
 import { loadPricing, parseSecretKey } from '@company-os/policies';
 import {
   createMailDigest,
+  createMetaBridge,
   createTelegramBridge,
   ToolGateway,
   transcriberFromEnv,
@@ -85,12 +86,20 @@ const telegram = createTelegramBridge(db, {
   transcribe: transcriberFromEnv(process.env),
   mailDigest: createMailDigest(db, connectorKey),
 });
+// WhatsApp / Messenger : webhooks reçus par l'API (boîte d'entrée en base), traités ici.
+const metaChannels = createMetaBridge(db, {
+  secretKey: connectorKey,
+  log: (msg, extra) => log(msg, extra ?? {}),
+  chat: createTelegramChat({ db, provider: liveProvider, pricing: loadPricing() }),
+  transcribe: transcriberFromEnv(process.env),
+  mailDigest: createMailDigest(db, connectorKey),
+});
 let telegramBusy = false;
 const telegramTimer = connectorKey
   ? setInterval(() => {
       if (telegramBusy) return;
       telegramBusy = true;
-      void telegram.tick().finally(() => {
+      void Promise.allSettled([telegram.tick(), metaChannels.tick()]).finally(() => {
         telegramBusy = false;
       });
     }, 2000)

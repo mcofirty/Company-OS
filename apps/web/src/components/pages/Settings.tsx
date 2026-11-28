@@ -12,6 +12,7 @@ import { CostsPanel } from './AgentOps';
 import { HqCustomize } from './HqCustomize';
 import { TelegramSettings } from './TelegramSettings';
 import { GmailSettings } from './GmailSettings';
+import { MetaChannelSettings } from './MetaChannelSettings';
 
 type NotifyEvent = 'approval' | 'completed' | 'failed' | 'schedule' | 'daily';
 interface NotificationView {
@@ -35,6 +36,8 @@ export type SettingsSection =
   | 'connectors'
   | 'notifications'
   | 'telegram'
+  | 'whatsapp'
+  | 'messenger'
   | 'gmail'
   | 'budgets'
   | 'costs'
@@ -65,6 +68,8 @@ export function SettingsPage({
       ? ([
           ['notifications', 'Notifications'],
           ['telegram', 'Telegram'],
+          ['whatsapp', 'WhatsApp'],
+          ['messenger', 'Messenger'],
           ['gmail', 'Gmail'],
         ] as [SettingsSection, string][])
       : []),
@@ -109,6 +114,9 @@ export function SettingsPage({
         {current === 'notifications' && <NotificationsSettings toast={toast} />}
         {current === 'telegram' && <TelegramSettings world={world} toast={toast} />}
         {current === 'gmail' && <GmailSettings toast={toast} />}
+        {(current === 'whatsapp' || current === 'messenger') && (
+          <MetaChannelSettings key={current} channel={current} world={world} toast={toast} />
+        )}
         {current === 'budgets' && <BudgetsSettings world={world} toast={toast} />}
         {current === 'appearance' && (
           <>

@@ -5212,6 +5212,31 @@ kbd {
   color: var(--success);
 }
 
+/* WhatsApp / Messenger : adresse de webhook et jeton à copier chez Meta. */
+.webhook-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--outline);
+  background: var(--surface-muted);
+}
+.webhook-box > span {
+  font-weight: 600;
+}
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.copy-row code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 /* Résultat complet d'une mission (texte long, retours à la ligne conservés). */
 .result-full {
   white-space: pre-wrap;
