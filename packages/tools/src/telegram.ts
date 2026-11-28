@@ -7,7 +7,9 @@ import {
   DomainError,
   lastTelegramTask,
   addAgentCatalogTool,
+  decideTelegramMission,
   linkTelegramChat,
+  proposeTelegramMission,
   validateGrants,
   markTelegramReplied,
   newTelegramApprovals,
@@ -21,7 +23,8 @@ import { openSecret } from '@company-os/policies';
 
 /**
  * Pont Telegram (sans adresse publique : interrogation getUpdates toutes les quelques secondes).
- * - Message de la conversation reliée -> mission (ou suite de la dernière mission) pour l'agent choisi.
+ * - Message de la conversation reliée -> réponse de l'agent ; une mission (ou suite) est seulement
+ *   PROPOSÉE avec « ✅ Lancer / ✖ Annuler » et ne démarre qu'après validation du dirigeant.
  * - Mission terminée -> réponse dans la conversation.
  * - Validation demandée -> message avec boutons « Valider / Refuser » (décision au nom de
  *   l'administrateur qui a configuré le canal, comme les boutons de notification).
@@ -211,8 +214,6 @@ export function createTelegramBridge(
       );
       return;
     }
-    const actor = { kind: 'user' as const, id: link.updatedBy.replace(/^user:/, '') };
-    const key = `tg:${link.orgId}:${u.update_id}`;
     // Conversation directe : l'agent répond en quelques secondes ; il lance une mission seulement
     // quand la demande exige un vrai travail. Repli sur le mode mission si le modèle est absent.
     if (cfg.chat) {
@@ -255,75 +256,152 @@ export function createTelegramBridge(
           );
         }
         if (answer.mission) {
-          try {
-            const { task } = await createTask(db, {
-              orgId: link.orgId,
-              kind: 'custom',
-              agentId: link.agentId,
-              mission: {
-                title: answer.mission.title.slice(0, 120),
-                instructions: `${answer.mission.instructions.slice(0, 3800)}\n\n(Demande du dirigeant sur Telegram : « ${text.slice(0, 300)} ». Résultat concis, adapté à une messagerie.)`,
-              },
-              requester: actor,
-              idempotencyKey: key,
-              ...(answer.mission.costCapMicros
-                ? { costCapMicros: answer.mission.costCapMicros }
-                : {}),
-            });
-            await recordTelegramThread(db, { orgId: link.orgId, taskId: task.id, chatId });
-            await send(
-              token,
-              chatId,
-              `🚀 Mission lancée : ${task.title}${answer.mission.estimate ? `\n${answer.mission.estimate}` : ''}\nJe t’envoie le résultat ici.`,
-            );
-          } catch (e) {
-            const msg = e instanceof DomainError ? e.message : 'erreur inattendue';
-            await send(token, chatId, `⚠️ Mission non lancée : ${msg}`);
-          }
+          await propose({
+            link,
+            token,
+            chatId,
+            agentId: link.agentId,
+            title: answer.mission.title,
+            instructions: `${answer.mission.instructions.slice(0, 3800)}\n\n(Demande du dirigeant sur Telegram : « ${text.slice(0, 300)} ». Résultat concis, adapté à une messagerie.)`,
+            costCapMicros: answer.mission.costCapMicros ?? null,
+            estimate: answer.mission.estimate ?? null,
+            followUpOf: null,
+          });
         }
         return;
       }
     }
+    // Sans modèle de conversation : la demande devient une proposition de mission (ou la suite de
+    // la dernière mission terminée), lancée seulement après validation.
+    const prev = fresh.has(chatId) ? null : await lastTelegramTask(db, link.orgId, chatId);
+    fresh.delete(chatId);
+    const recent =
+      prev &&
+      prev.agentId === link.agentId &&
+      prev.status === 'succeeded' &&
+      prev.endedAt &&
+      Date.now() - prev.endedAt.getTime() < THREAD_WINDOW_MS;
+    await propose({
+      link,
+      token,
+      chatId,
+      agentId: link.agentId,
+      title: recent
+        ? `Suite : ${prev.title}`
+        : `Telegram : ${text.replace(/\s+/g, ' ').slice(0, 70)}`,
+      instructions: recent
+        ? text.slice(0, 2500)
+        : `Message reçu du dirigeant sur Telegram (réponds de façon concise, adaptée à une messagerie) :\n${text.slice(0, 3500)}`,
+      costCapMicros: null,
+      estimate: null,
+      followUpOf: recent ? prev.id : null,
+    });
+  };
+
+  /** Proposition de mission : rien n'est lancé avant « ✅ Lancer » dans la conversation reliée. */
+  const propose = async (p: {
+    link: Awaited<ReturnType<typeof activeTelegramLinks>>[number];
+    token: string;
+    chatId: string;
+    agentId: string;
+    title: string;
+    instructions: string;
+    costCapMicros: number | null;
+    estimate: string | null;
+    followUpOf: string | null;
+  }): Promise<void> => {
+    const id = await proposeTelegramMission(db, {
+      orgId: p.link.orgId,
+      chatId: p.chatId,
+      agentId: p.agentId,
+      title: p.title,
+      instructions: p.instructions,
+      costCapMicros: p.costCapMicros,
+      followUpOf: p.followUpOf,
+    });
+    const brief = p.instructions.split('\n\n(Demande du dirigeant')[0]!.replace(/\s+/g, ' ').trim();
+    await send(
+      p.token,
+      p.chatId,
+      [
+        `📝 ${p.followUpOf ? 'Suite de mission proposée' : 'Mission proposée'} : ${p.title}`,
+        brief.length > 500 ? `${brief.slice(0, 500)}…` : brief,
+        p.estimate ?? '',
+        'Je la lance ?',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Lancer', callback_data: `ms:${id}:a` },
+              { text: '✖ Annuler', callback_data: `ms:${id}:r` },
+            ],
+          ],
+        },
+      },
+    );
+  };
+
+  /** « ✅ Lancer » / « ✖ Annuler » sur une proposition de mission. */
+  const decideMission = async (
+    link: Awaited<ReturnType<typeof activeTelegramLinks>>[number],
+    token: string,
+    q: NonNullable<Update['callback_query']>,
+    id: string,
+    launch: boolean,
+  ): Promise<void> => {
+    const chatId = String(q.message!.chat.id);
+    const r = await decideTelegramMission(db, { orgId: link.orgId, chatId, id, launch });
+    const mark = async (suffix: string): Promise<void> => {
+      await call(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: q.message!.message_id,
+        text: `${q.message!.text ?? ''}\n\n${suffix}`.slice(0, 4000),
+      }).catch(() => null);
+    };
+    if (!r.decided) {
+      const label = r.status === 'expired' ? 'Proposition expirée' : `Déjà traitée (${r.status})`;
+      await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: label });
+      await mark(r.status === 'expired' ? '⌛ Expirée : redemande-moi si besoin.' : `ℹ️ ${label}`);
+      return;
+    }
+    if (!launch) {
+      await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: '✖ Annulée' });
+      await mark('✖ Annulée : rien n’a été lancé.');
+      return;
+    }
+    const m = r.mission;
+    const actor = { kind: 'user' as const, id: link.updatedBy.replace(/^user:/, '') };
     try {
-      // Suite de la dernière mission terminée (récente) : l'agent garde le fil de la conversation.
-      const prev = fresh.has(chatId) ? null : await lastTelegramTask(db, link.orgId, chatId);
-      fresh.delete(chatId);
-      const recent =
-        prev &&
-        prev.agentId === link.agentId &&
-        prev.status === 'succeeded' &&
-        prev.endedAt &&
-        Date.now() - prev.endedAt.getTime() < THREAD_WINDOW_MS;
-      const task = recent
+      const task = m.followUpOf
         ? await createFollowUp(db, {
             orgId: link.orgId,
-            taskId: prev.id,
-            instructions: text.slice(0, 2500),
+            taskId: m.followUpOf,
+            instructions: m.instructions,
             actor,
-            idempotencyKey: key,
+            idempotencyKey: `tgm:${m.id}`,
           })
         : (
             await createTask(db, {
               orgId: link.orgId,
               kind: 'custom',
-              agentId: link.agentId,
-              mission: {
-                title: `Telegram : ${text.replace(/\s+/g, ' ').slice(0, 70)}`,
-                instructions: `Message reçu du dirigeant sur Telegram (réponds de façon concise, adaptée à une messagerie) :\n${text.slice(0, 3500)}`,
-              },
+              agentId: m.agentId,
+              mission: { title: m.title, instructions: m.instructions },
               requester: actor,
-              idempotencyKey: key,
+              idempotencyKey: `tgm:${m.id}`,
+              ...(m.costCapMicros ? { costCapMicros: m.costCapMicros } : {}),
             })
           ).task;
       await recordTelegramThread(db, { orgId: link.orgId, taskId: task.id, chatId });
-      await send(
-        token,
-        chatId,
-        recent ? '📨 Suite transmise.' : '📨 Transmis. Je te réponds ici dès que c’est fait.',
-      );
+      await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: '🚀 Lancée' });
+      await mark('✅ Validée');
+      await send(token, chatId, `🚀 Mission lancée : ${task.title}\nJe t’envoie le résultat ici.`);
     } catch (e) {
       const msg = e instanceof DomainError ? e.message : 'erreur inattendue';
-      await send(token, chatId, `⚠️ Impossible de transmettre : ${msg}`);
+      await call(token, 'answerCallbackQuery', { callback_query_id: q.id, text: 'Non lancée' });
+      await send(token, chatId, `⚠️ Mission non lancée : ${msg}`);
     }
   };
 
@@ -361,6 +439,11 @@ export function createTelegramBridge(
           text: msg.slice(0, 180),
         });
       }
+      return;
+    }
+    const ms = /^ms:([0-9a-f-]{36}):(a|r)$/.exec(q.data ?? '');
+    if (ms && q.message && chatId === link.chatId) {
+      await decideMission(link, token, q, ms[1]!, ms[2] === 'a');
       return;
     }
     const m = /^ap:([0-9a-f-]{36}):(a|r)$/.exec(q.data ?? '');

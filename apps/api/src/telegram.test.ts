@@ -84,6 +84,24 @@ const api = (method: 'GET' | 'POST', url: string, payload?: object) =>
   });
 const texts = (): string[] =>
   sent.filter((s) => s.method === 'sendMessage').map((s) => String(s.body['text']));
+/** Bouton « Lancer » (a) ou « Annuler » (r) de la dernière proposition de mission. */
+const lastButton = (which: 'a' | 'r'): string => {
+  const msg = [...sent].reverse().find((x) => String(x.body['text']).includes('proposée'))!;
+  const kb = (msg.body['reply_markup'] as { inline_keyboard: { callback_data: string }[][] })
+    .inline_keyboard[0]!;
+  return kb.find((b) => b.callback_data.endsWith(`:${which}`))!.callback_data;
+};
+let cbId = 0;
+const click = async (data: string): Promise<void> => {
+  push({
+    callback_query: {
+      id: `c${cbId++}`,
+      data,
+      message: { chat: { id: 111 }, message_id: 7, text: 'Mission proposée' },
+    },
+  });
+  await telegram.tick();
+};
 
 describe('canal Telegram', () => {
   it('jeton vérifié et chiffré, conversation reliée par le code, bot privé', async () => {
@@ -123,9 +141,20 @@ describe('canal Telegram', () => {
     push({ message: { chat: { id: 111 }, text: view.linkCode } });
     push({ message: { chat: { id: 111 }, text: 'Prépare-moi le point de la semaine' } });
     await telegram.tick();
+    // Rien n'est lancé avant la validation du dirigeant.
+    expect(texts().at(-1)).toContain('Mission proposée');
+    expect(await db.task.count({ where: { orgId } })).toBe(0);
+    // Un autre chat ne peut pas valider ; « Lancer » dans la conversation reliée lance la mission.
+    const cb = lastButton('a');
+    push({ callback_query: { id: 'x', data: cb, message: { chat: { id: 222 }, message_id: 3 } } });
+    await telegram.tick();
+    expect(await db.task.count({ where: { orgId } })).toBe(0);
+    await click(cb);
+    await click(cb); // double appui : une seule mission
     const task = await db.task.findFirstOrThrow({ where: { orgId, agentId } });
     expect(task).toMatchObject({ kind: 'custom', requesterType: 'user' });
-    expect(texts().at(-1)).toContain('Transmis');
+    expect(await db.task.count({ where: { orgId } })).toBe(1);
+    expect(texts().some((t) => t.includes('Mission lancée'))).toBe(true);
 
     // Rejeu du même update (offset non avancé) : pas de doublon.
     await db.task.update({
@@ -143,6 +172,8 @@ describe('canal Telegram', () => {
     // Message suivant : suite de la mission (même agent, résultat fourni).
     push({ message: { chat: { id: 111 }, text: 'Détaille les coûts' } });
     await telegram.tick();
+    expect(texts().at(-1)).toContain('Suite de mission proposée');
+    await click(lastButton('a'));
     const follow = await db.task.findFirstOrThrow({ where: { orgId, followUpOf: task.id } });
     expect(follow.agentId).toBe(agentId);
 

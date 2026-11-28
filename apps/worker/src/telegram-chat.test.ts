@@ -35,6 +35,20 @@ const say = (text: string): void => {
 };
 const texts = (): string[] =>
   sent.filter((s) => s.method === 'sendMessage').map((s) => String(s.body['text']));
+/** Appui sur « Lancer » (a) / « Annuler » (r) de la dernière proposition de mission. */
+const press = (which: 'a' | 'r'): void => {
+  const msg = [...sent].reverse().find((x) => String(x.body['text']).includes('proposée'))!;
+  const kb = (msg.body['reply_markup'] as { inline_keyboard: { callback_data: string }[][] })
+    .inline_keyboard[0]!;
+  queue.push({
+    update_id: nextUpdate++,
+    callback_query: {
+      id: `cb${nextUpdate}`,
+      data: kb.find((b) => b.callback_data.endsWith(`:${which}`))!.callback_data,
+      message: { message_id: 3, chat: { id: 42 }, text: 'Mission proposée' },
+    },
+  });
+};
 
 const db = testDb();
 let orgId = '';
@@ -120,8 +134,13 @@ describe('Telegram — conversation directe', () => {
       'user',
     ]);
     expect(texts()).toContain('Je lance une veille complète.');
+    // Proposition avec estimation ; rien n'est lancé avant « Lancer ».
     const launched = texts().at(-1)!;
-    expect(launched).toContain('Mission lancée : Veille TikTok');
+    expect(launched).toContain('Mission proposée : Veille TikTok');
+    expect(await db.task.count({ where: { orgId } })).toBe(0);
+    press('a');
+    await bridge.tick();
+    expect(texts().at(-1)).toContain('Mission lancée : Veille TikTok');
     // Estimation annoncée (jetons, coût) et plafond = estimation + 1 €.
     expect(launched).toMatch(/Estimation : ≈ [\d\s\u202f]+ tokens/);
     expect(launched).toContain('Limite fixée');
@@ -208,7 +227,12 @@ describe('Telegram — conversation directe', () => {
     // Gmail prêt : rappel explicite au modèle, qui lance la mission.
     expect(JSON.stringify(provider.requests[0]!.messages.at(-1))).toContain('Gmail est relié');
     expect(provider.requests[0]!.system).toContain('Gmail : relié');
-    expect(texts().at(-1)).toContain('Mission lancée : Tri des emails');
+    expect(texts().at(-1)).toContain('Mission proposée : Tri des emails');
+    // « Annuler » : aucune mission.
+    press('r');
+    await bridge.tick();
+    expect(await db.task.count({ where: { orgId } })).toBe(0);
+    expect(JSON.stringify(sent.at(-1)!.body)).toContain('Annulée');
   });
 
   it('sans modèle disponible : repli sur une mission', async () => {
@@ -220,7 +244,10 @@ describe('Telegram — conversation directe', () => {
     });
     say('prépare le point de la semaine');
     await bridge.tick();
-    expect(texts().at(-1)).toContain('Transmis');
+    expect(texts().at(-1)).toContain('Mission proposée');
+    expect(await db.task.count({ where: { orgId } })).toBe(0);
+    press('a');
+    await bridge.tick();
     expect(await db.task.count({ where: { orgId } })).toBe(1);
   });
 });

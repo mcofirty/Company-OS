@@ -387,3 +387,65 @@ export async function missionRoutingInputs(db: Db, orgId: string, agentId: strin
         : null,
   };
 }
+
+/** Validation avant chaque mission Telegram : proposition en attente (24 h au plus). */
+export const PENDING_MISSION_TTL_MS = 24 * 3600_000;
+
+export async function proposeTelegramMission(
+  db: Db,
+  m: {
+    orgId: string;
+    chatId: string;
+    agentId: string;
+    title: string;
+    instructions: string;
+    costCapMicros?: number | null;
+    followUpOf?: string | null;
+  },
+): Promise<string> {
+  const id = randomUUID();
+  await db.telegramPendingMission.create({
+    data: {
+      id,
+      orgId: m.orgId,
+      chatId: m.chatId,
+      agentId: m.agentId,
+      title: m.title.slice(0, 120),
+      instructions: m.instructions.slice(0, 6000),
+      costCapMicros: m.costCapMicros ?? null,
+      followUpOf: m.followUpOf ?? null,
+    },
+  });
+  return id;
+}
+
+/**
+ * Décision du dirigeant sur une proposition : une seule fois (un double appui ne lance rien de
+ * plus). Renvoie la proposition si la décision est prise maintenant, sinon son état actuel.
+ */
+export async function decideTelegramMission(
+  db: Db,
+  input: { orgId: string; chatId: string; id: string; launch: boolean; now?: Date },
+): Promise<
+  | {
+      decided: true;
+      mission: Awaited<ReturnType<Db['telegramPendingMission']['findFirstOrThrow']>>;
+    }
+  | { decided: false; status: string }
+> {
+  const now = input.now ?? new Date();
+  const row = await db.telegramPendingMission.findFirst({
+    where: { id: input.id, orgId: input.orgId, chatId: input.chatId },
+  });
+  if (!row) return { decided: false, status: 'introuvable' };
+  if (row.status !== 'pending') return { decided: false, status: row.status };
+  const expired = now.getTime() - row.createdAt.getTime() > PENDING_MISSION_TTL_MS;
+  const status = expired ? 'expired' : input.launch ? 'launched' : 'cancelled';
+  const changed = await db.telegramPendingMission.updateMany({
+    where: { id: row.id, status: 'pending' },
+    data: { status, decidedAt: now },
+  });
+  if (changed.count === 0) return { decided: false, status: 'déjà traitée' };
+  if (expired) return { decided: false, status: 'expired' };
+  return { decided: true, mission: { ...row, status, decidedAt: now } };
+}

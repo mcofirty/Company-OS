@@ -430,3 +430,8 @@ d'événement) ; le texte complet rédigé par l'agent (jusqu'à 8 000 car., sec
 dans `tasks.result_text`, renvoyé par `GET /v1/tasks/:id` (inspecteur) et envoyé sur Telegram.
 Telegram : messages découpés en morceaux de 3 900 caractères (limite de 4 096) ; réponses directes
 jusqu'à 2 500 jetons, avec deux relances « continue » si le modèle s'arrête faute de place.
+
+## ADR-077 — Telegram : validation avant chaque mission
+- Contexte : le dirigeant veut confirmer chaque mission lancée depuis Telegram (coût, portée).
+- Décision : toute mission ou suite de mission issue de Telegram est d'abord enregistrée dans `telegram_pending_missions` (statut `pending`) et proposée avec l'estimation et les boutons « ✅ Lancer / ✖ Annuler » (`ms:<id>:a|r`). Seule la conversation reliée peut décider ; la décision est atomique (double appui sans effet), expire après 24 h, et la tâche est créée avec la clé d'idempotence `tgm:<id>`. La simple discussion reste instantanée.
+- Conséquence : aucun coût de mission sans validation explicite ; migration `20261201090000_telegram_pending_missions`.
