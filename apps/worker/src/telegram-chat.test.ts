@@ -119,9 +119,9 @@ describe('Telegram — conversation directe', () => {
     expect(await db.task.count({ where: { orgId } })).toBe(0);
     // Identité de l'agent et état réel de l'entreprise dans le contexte, modèle léger.
     expect(provider.requests[0]!.system).toContain('Tu es Romain, Assistant personnel');
-    expect(provider.requests[0]!.model).toBe('claude-haiku-5-5');
+    expect(provider.requests[0]!.model).toBe('claude-sonnet-5-5');
     // Il connaît ses outils et l'état de Gmail (pour lancer une mission plutôt que refuser).
-    expect(provider.requests[0]!.system).toContain('Tes outils');
+    expect(provider.requests[0]!.system).toContain('Tes droits');
     expect(provider.requests[0]!.system).toContain('Entreprise (cockpit)');
     expect(provider.requests[0]!.system).toContain('Gmail : pas dans tes outils');
 
@@ -251,5 +251,55 @@ describe('Telegram — conversation directe', () => {
     press('a');
     await bridge.tick();
     expect(await db.task.count({ where: { orgId } })).toBe(1);
+  });
+});
+
+describe('Telegram — l’agent agit pendant la conversation', () => {
+  it('consulte ses outils de lecture (missions) puis répond, sans proposer de mission', async () => {
+    const { createTask } = await import('@company-os/db');
+    await createTask(db, {
+      orgId,
+      kind: 'custom',
+      agentId,
+      mission: { title: 'Étude de prix', instructions: 'Comparer les prix de trois concurrents.' },
+      requester: { kind: 'user', id: DEV_ADMIN.id },
+      idempotencyKey: 'prix-1',
+    });
+    const provider = new MockProvider([
+      () => ({
+        content: [
+          { type: 'text', text: 'Je regarde.' },
+          { type: 'tool_use', id: 't1', name: 'missions', input: { filtre: 'en_cours' } },
+        ],
+        stopReason: 'tool_use',
+      }),
+      (req) => {
+        const result = JSON.stringify(req.messages.at(-1));
+        return {
+          content: [
+            {
+              type: 'text',
+              text: result.includes('Étude de prix')
+                ? '1 mission en cours : Étude de prix.'
+                : 'Rien trouvé.',
+            },
+          ],
+          stopReason: 'end_turn',
+        };
+      },
+    ]);
+    const bridge = createTelegramBridge(db, {
+      secretKey: KEY,
+      log: () => undefined,
+      fetchImpl: fakeTelegram,
+      chat: createTelegramChat({ db, provider, pricing: loadPricing() }),
+    });
+    say('où en sont les missions ?');
+    await bridge.tick();
+    expect(texts()).toEqual(['1 mission en cours : Étude de prix.']);
+    expect(provider.requests[0]!.tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['etat_entreprise', 'missions', 'mission_detail', 'equipe']),
+    );
+    expect(await db.telegramPendingMission.count({ where: { orgId } })).toBe(0);
   });
 });

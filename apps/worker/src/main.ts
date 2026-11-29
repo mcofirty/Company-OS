@@ -6,6 +6,7 @@ import { loadPricing, parseSecretKey } from '@company-os/policies';
 import {
   createMailDigest,
   createMetaBridge,
+  gmailClient,
   createTelegramBridge,
   ToolGateway,
   transcriberFromEnv,
@@ -82,7 +83,13 @@ const connectorKey = parseSecretKey(env.CONNECTOR_SECRET_KEY || undefined);
 const telegram = createTelegramBridge(db, {
   secretKey: connectorKey,
   log: (msg, extra) => log(msg, extra ?? {}),
-  chat: createTelegramChat({ db, provider: liveProvider, pricing: loadPricing() }),
+  chat: createTelegramChat({
+    db,
+    provider: liveProvider,
+    pricing: loadPricing(),
+    secretKey: connectorKey,
+    mail: gmailClient,
+  }),
   transcribe: transcriberFromEnv(process.env),
   mailDigest: createMailDigest(db, connectorKey),
 });
@@ -90,7 +97,13 @@ const telegram = createTelegramBridge(db, {
 const metaChannels = createMetaBridge(db, {
   secretKey: connectorKey,
   log: (msg, extra) => log(msg, extra ?? {}),
-  chat: createTelegramChat({ db, provider: liveProvider, pricing: loadPricing() }),
+  chat: createTelegramChat({
+    db,
+    provider: liveProvider,
+    pricing: loadPricing(),
+    secretKey: connectorKey,
+    mail: gmailClient,
+  }),
   transcribe: transcriberFromEnv(process.env),
   mailDigest: createMailDigest(db, connectorKey),
 });
