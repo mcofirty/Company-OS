@@ -324,9 +324,22 @@ export async function telegramChatContext(db: Db, orgId: string, agentId: string
     orderBy: { version: 'desc' },
   });
   const team = await db.agent.findMany({
-    where: { orgId, deletedAt: null, status: { not: 'deactivated' } },
-    select: { name: true, title: true, role: true, managerId: true, id: true },
-    take: 40,
+    where: { orgId, deletedAt: null },
+    select: {
+      name: true,
+      title: true,
+      role: true,
+      managerId: true,
+      id: true,
+      status: true,
+      department: { select: { name: true } },
+    },
+    take: 60,
+  });
+  const departments = await db.department.findMany({
+    where: { orgId },
+    select: { name: true },
+    orderBy: { name: 'asc' },
   });
   const recent = await db.task.findMany({
     where: { orgId },
@@ -355,7 +368,11 @@ export async function telegramChatContext(db: Db, orgId: string, agentId: string
     goal: version?.goal ?? null,
     instructions: version?.instructions ?? null,
     status: await telegramStatus(db, orgId),
-    team: team.map((a) => `${a.name} (${a.title}${a.role === 'manager' ? ', manager' : ''})`),
+    team: team.map(
+      (a) =>
+        `${a.name} (${a.title}, pôle ${a.department.name}${a.role === 'manager' ? ', manager' : ''}${a.status === 'active' ? '' : a.status === 'paused' ? ', EN PAUSE' : ', DÉSACTIVÉ'}${a.id === agentId ? ', c’est toi' : ''})`,
+    ),
+    departments: departments.map((d) => d.name),
     recent: recent.map(
       (t) =>
         `${t.title} — ${t.status}${t.resultSummary ? ` : ${t.resultSummary.slice(0, 160)}` : ''}`,
@@ -424,8 +441,9 @@ export async function proposeTelegramMission(
     costCapMicros?: number | null;
     estimateMicros?: number | null;
     followUpOf?: string | null;
-    kind?: 'mission' | 'schedule';
+    kind?: 'mission' | 'schedule' | 'admin';
     scheduleSpec?: Record<string, unknown> | null;
+    adminAction?: Record<string, unknown> | null;
   },
 ): Promise<string> {
   const id = randomUUID();
@@ -442,6 +460,7 @@ export async function proposeTelegramMission(
       followUpOf: m.followUpOf ?? null,
       kind: m.kind ?? 'mission',
       ...(m.scheduleSpec ? { scheduleSpec: m.scheduleSpec as object } : {}),
+      ...(m.adminAction ? { adminAction: m.adminAction as object } : {}),
     },
   });
   return id;

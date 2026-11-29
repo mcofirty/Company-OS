@@ -764,9 +764,11 @@ model TelegramPendingMission {
   instructions   String
   costCapMicros  Int?      @map("cost_cap_micros")
   estimateMicros Int?      @map("estimate_micros")
-  /// mission | schedule (mission récurrente)
+  /// mission | schedule (mission récurrente) | admin (action d'administration)
   kind           String    @default("mission")
   scheduleSpec   Json?     @map("schedule_spec")
+  /// kind = admin : action d'administration résolue (cibles par identifiant).
+  adminAction    Json?     @map("admin_action")
   /// Suite d'une mission terminée (sinon nouvelle mission).
   followUpOf     String?   @map("follow_up_of")
   /// pending | launched | cancelled | expired

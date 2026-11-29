@@ -38,6 +38,13 @@ import {
   type MessagingChannel,
 } from '@company-os/db';
 import {
+  adminProposalText,
+  executeAdminAction,
+  resolveAdminAction,
+  type AdminAction,
+  type ResolvedAdminAction,
+} from './admin-actions';
+import {
   eurFromMicros,
   formatMissionLaunch,
   formatMissionOutcome,
@@ -138,6 +145,8 @@ export type TelegramChat = (input: {
     estimateMicros?: number;
   } | null;
   schedule?: ScheduleProposal | null;
+  /** Actions d'administration proposées (exécutées seulement après validation). */
+  admin?: AdminAction[];
   model?: string | null;
   costMicros?: number | null;
   /** Gmail absent des outils de l'agent : proposer le bouton « Donner Gmail » au dirigeant. */
@@ -321,6 +330,16 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
     t: MessagingTransport,
     m: NonNullable<Awaited<ReturnType<typeof getPendingMission>>>,
   ): Promise<void> => {
+    if (m.kind === 'admin') {
+      const report = await executeAdminAction(db, {
+        orgId: ctx.orgId,
+        adminId: ctx.adminId,
+        label: ctx.label,
+        resolved: m.adminAction as unknown as ResolvedAdminAction,
+      });
+      await t.send(ctx.chatId, report);
+      return;
+    }
     if (m.kind === 'schedule') {
       const spec = m.scheduleSpec as unknown as ScheduleProposal & { maxCostUsd: number };
       const s = await saveSchedule(db, {
@@ -456,6 +475,33 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
         estimate: answer.mission.estimate ?? null,
         followUpOf: null,
       });
+    }
+    // Actions d'administration : cibles résolues et affichées, exécution après « ✅ Exécuter ».
+    for (const action of answer.admin ?? []) {
+      try {
+        const resolved = await resolveAdminAction(db, {
+          orgId: ctx.orgId,
+          selfAgentId: agentId,
+          action,
+        });
+        const id = await proposeTelegramMission(db, {
+          orgId: ctx.orgId,
+          chatId: ctx.chatId,
+          agentId,
+          title: resolved.title.slice(0, 120),
+          instructions: resolved.lines.join('\n') || resolved.title,
+          kind: 'admin',
+          adminAction: resolved as unknown as Record<string, unknown>,
+        });
+        await t.send(ctx.chatId, adminProposalText(resolved), [
+          [
+            { text: '✅ Exécuter', data: `ms:${id}:a` },
+            { text: '✖ Annuler', data: `ms:${id}:r` },
+          ],
+        ]);
+      } catch (e) {
+        await t.send(ctx.chatId, `⚠️ Action impossible : ${errText(e)}`);
+      }
     }
     if (answer.schedule) {
       const s = answer.schedule;
@@ -815,7 +861,10 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
           try {
             await launch(ctx, t, r.mission);
           } catch (e) {
-            await t.send(ctx.chatId, `⚠️ Mission non lancée : ${errText(e)}`);
+            await t.send(
+              ctx.chatId,
+              `⚠️ ${r.mission.kind === 'admin' ? 'Action non exécutée' : 'Mission non lancée'} : ${errText(e)}`,
+            );
           }
           return;
         }

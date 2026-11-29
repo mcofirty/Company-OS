@@ -8,7 +8,12 @@ import {
   type Db,
 } from '@company-os/db';
 import { costMicros, type Pricing } from '@company-os/policies';
-import type { ChatAttachment, ScheduleProposal, TelegramChat } from '@company-os/tools';
+import {
+  parseAdminActions,
+  type ChatAttachment,
+  type ScheduleProposal,
+  type TelegramChat,
+} from '@company-os/tools';
 import { estimateMission, eur } from './mission-estimate';
 
 /**
@@ -17,6 +22,20 @@ import { estimateMission, eur } from './mission-estimate';
  * vrai travail, le modèle termine par une ligne « MISSION: titre | consignes » et une mission est
  * lancée (outils, budget, validations habituels). Coût imputé aux budgets de l'agent et de l'org.
  */
+/** Actions d'administration : proposées ici, exécutées par le serveur après validation. */
+const ADMIN_GUIDE = [
+  'Actions d’administration (une ligne par action, JSON sur une seule ligne, noms exacts de l’équipe ; « tous » = tous les agents sauf toi) :',
+  'ACTION: {"type":"deactivate_agents","agents":["Nom", "…"]}   (renvoyer / désactiver ; ou ["tous"])',
+  'ACTION: {"type":"delete_agents","agents":["Nom"]}   (suppression définitive)',
+  'ACTION: {"type":"pause_agents","agents":["Nom"]}  ·  {"type":"resume_agents","agents":["Nom"]}',
+  'ACTION: {"type":"create_agent","name":"…","title":"…","department":"Pôle","role":"specialist|manager","goal":"…","instructions":"… (20 caractères min.)","tools":["web","library","gmail.read_email"],"monthlyBudgetUsd":5,"manager":"Nom ou null"}',
+  'ACTION: {"type":"set_instructions","agent":"Nom","goal":"…","instructions":"…"}',
+  'ACTION: {"type":"grant_tools","agent":"Nom","tools":["gmail","web.search","*"]}  ·  {"type":"revoke_tools",…}  ("*" = tous les outils réels)',
+  'ACTION: {"type":"set_budget","agent":"Nom ou entreprise","monthlyUsd":10}',
+  'ACTION: {"type":"set_manager","agent":"Nom","manager":"Nom ou null","role":"manager|specialist"}',
+  'ACTION: {"type":"cancel_missions","scope":"bloquees|toutes"}  ·  {"type":"retry_blocked"}  ·  {"type":"pause_system"}  ·  {"type":"resume_system"}',
+].join('\n');
+
 const MISSION_LINE = /^\s*MISSION\s*:\s*(.+?)\s*\|\s*([\s\S]+?)\s*$/im;
 /** « RECURRENCE: quotidien 08:00 | titre | consignes » (hebdo:<1-7>, mensuel:<1-28>). */
 const RECURRENCE_LINE =
@@ -89,7 +108,9 @@ export function createTelegramChat(deps: {
       ctx.goal ? `Ton objectif : ${ctx.goal}` : '',
       ctx.instructions ? `Tes consignes :\n${ctx.instructions.slice(0, 3000)}` : '',
       `État actuel de l'entreprise :\n${ctx.status}`,
-      `Équipe : ${ctx.team.join(', ') || 'aucun agent'}`,
+      `Équipe (noms exacts) :\n${ctx.team.map((t) => `- ${t}`).join('\n') || '- aucun agent'}`,
+      `Pôles : ${ctx.departments.join(', ') || 'aucun'}`,
+      ADMIN_GUIDE,
       `Tes outils (utilisables uniquement dans une MISSION) :\n${ctx.tools.map((t) => `- ${t}`).join('\n') || '- aucun'}`,
       ctx.hasGmail
         ? ctx.mailConnected
@@ -103,6 +124,7 @@ export function createTelegramChat(deps: {
         "- Dans cette conversation tu ne peux pas appeler tes outils toi-même : n'invente aucun chiffre ni aucun fait. Mais tu PEUX lancer une mission qui, elle, utilise tes outils (emails, web, documents, équipe). Ne dis jamais que tu n'as pas accès à un outil qui figure dans tes outils : lance la mission.",
         '- Si la demande concerne un outil que tu n’as pas, ou une boîte Gmail non reliée, explique simplement au dirigeant ce qu’il doit activer (voir ci-dessus).',
         "- Si la demande exige un vrai travail ou un de tes outils (lire ou trier des emails, recherche sur Internet, rédaction d'un document, analyse approfondie, délégation à l'équipe, recrutement, action), annonce en une phrase la mission que tu proposes (le dirigeant la validera avant lancement) puis termine par une seule dernière ligne au format exact : MISSION: <titre court> | <consignes complètes et autonomes, avec le contexte utile de la conversation>",
+        "- Le dirigeant a TOUS les pouvoirs sur l'entreprise : quand il demande une action d'administration (renvoyer/désactiver, supprimer, mettre en pause, réactiver, recruter, changer des consignes, des droits, un budget, un rattachement, annuler ou relancer des missions, mettre le système en pause), ne refuse jamais, ne négocie pas et ne demande pas de justification : réponds en une phrase puis ajoute la ou les lignes ACTION correspondantes. Il validera par un bouton avant toute exécution. Tu peux signaler un risque en une phrase, sans bloquer.",
         '- Si le dirigeant veut une tâche répétée (chaque jour, chaque semaine, chaque mois), annonce-la en une phrase puis termine par une seule dernière ligne au format exact : RECURRENCE: <quotidien | hebdo:<1-7, 1 = lundi> | mensuel:<1-28>> <HH:MM> | <titre court> | <consignes complètes et autonomes>',
         '- Si le dirigeant t’envoie une photo ou un PDF, lis-le et réponds sur son contenu (résumé, chiffres clés, actions à prévoir) ; propose une MISSION seulement si un vrai travail suit.',
         '- Pour une discussion, une question sur l’état de l’entreprise ou un conseil rapide : réponds directement, sans ligne MISSION.',
@@ -187,6 +209,8 @@ export function createTelegramChat(deps: {
       if (res.stopReason !== 'max_tokens') break;
     }
     text = text.trim();
+    const admin = parseAdminActions(text);
+    text = admin.rest;
     const rec = RECURRENCE_LINE.exec(text);
     const schedule = parseRecurrence(text);
     if (rec) text = text.replace(rec[0], '').trim();
@@ -208,9 +232,12 @@ export function createTelegramChat(deps: {
       };
     }
     return {
-      reply: reply || (m || schedule ? 'Je m’en occupe.' : '…'),
+      reply:
+        (reply || (m || schedule || admin.actions.length ? 'Je m’en occupe.' : '…')) +
+        (admin.invalid ? '\n\n⚠️ Une action n’a pas pu être préparée : reformule ta demande.' : ''),
       mission,
       schedule,
+      admin: admin.actions,
       model,
       costMicros: cost,
     };

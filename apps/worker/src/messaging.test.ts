@@ -339,3 +339,51 @@ describe('messagerie — pièces jointes, vocal, briefing', () => {
     );
   });
 });
+
+describe('messagerie — actions d’administration (validées par le dirigeant)', () => {
+  it('« vire tous les employés » : proposition détaillée, rien avant « Exécuter », puis exécution', async () => {
+    const provider = new MockProvider([
+      reply(
+        'Compris, je prépare le renvoi de toute l’équipe.\nACTION: {"type":"deactivate_agents","agents":["tous"]}',
+      ),
+      reply(
+        'Je prépare ces changements.\nACTION: {"type":"create_agent","name":"Léa","title":"Juriste","department":"Direction","goal":"Sécuriser les contrats","instructions":"Relire chaque contrat et signaler les risques juridiques.","tools":["library"],"monthlyBudgetUsd":3}\nACTION: {"type":"grant_tools","agent":"Padawan","tools":["*"]}\nACTION: {"type":"set_budget","agent":"Padawan","monthlyUsd":12}\nACTION: {"type":"delete_agents","agents":["Inconnu"]}',
+      ),
+    ]);
+    const bridge = bridgeWith(provider);
+    say('vire tous les employés');
+    await bridge.tick();
+    const ask = texts().at(-1)!;
+    expect(ask).toContain('🛠 ACTION PROPOSÉE');
+    expect(ask).toContain('Sylvie Martin');
+    expect(ask).not.toContain('Padawan'); // « tous » n'inclut pas l'agent qui parle
+    expect(provider.requests[0]!.system).toContain('ACTION: {"type":"deactivate_agents"');
+    expect((await db.agent.findUniqueOrThrow({ where: { id: dgId } })).status).toBe('active');
+    press(buttonOf('ms:[^"]*:a'));
+    await bridge.tick();
+    expect(texts().at(-1)).toContain('✅ ACTION EXÉCUTÉE');
+    expect((await db.agent.findUniqueOrThrow({ where: { id: dgId } })).status).toBe('deactivated');
+
+    say('recrute une juriste, donne-toi tous les droits et 12 $ de budget');
+    await bridge.tick();
+    expect(texts().some((t) => t.includes('Action impossible') && t.includes('Inconnu'))).toBe(
+      true,
+    );
+    const proposals = sent
+      .filter((s) => String(s.body['text']).includes('🛠 ACTION PROPOSÉE'))
+      .slice(-3)
+      .map((s) => JSON.stringify(s.body['reply_markup']).match(/ms:[^"]*:a/)![0]);
+    expect(proposals).toHaveLength(3);
+    for (const p of proposals) press(p);
+    await bridge.tick();
+    expect(await db.agent.count({ where: { orgId, name: 'Léa', deletedAt: null } })).toBe(1);
+    const grants = await db.agentToolGrant.findMany({ where: { agentId } });
+    expect(grants.map((g) => g.toolId)).toEqual(
+      expect.arrayContaining(['gmail', 'web', 'library']),
+    );
+    const budget = await db.budget.findFirstOrThrow({
+      where: { orgId, scopeType: 'agent', scopeId: agentId },
+    });
+    expect(budget.limitMicros).toBe(12_000_000);
+  });
+});
