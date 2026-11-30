@@ -173,9 +173,24 @@ export type ApprovalSignal = (
 /** Transcription d'un message vocal (null si non configurée). */
 export type Transcriber = (audio: { bytes: Buffer; mime: string }) => Promise<string>;
 
+/** Conversation directe avec Claude (assistant généraliste, hors agents de l'entreprise). */
+export type ClaudeChat = (input: {
+  orgId: string;
+  chatId: string;
+  model: ClaudeModelChoice;
+  attachments?: ChatAttachment[];
+}) => Promise<{ reply: string; model?: string | null; costMicros?: number | null }>;
+export type ClaudeModelChoice = 'opus' | 'sonnet' | 'haiku';
+const CLAUDE_MODELS: Record<ClaudeModelChoice, string> = {
+  opus: 'Opus (le plus capable)',
+  sonnet: 'Sonnet (rapide et capable)',
+  haiku: 'Haiku (le plus rapide, économique)',
+};
+
 export interface MessagingCoreConfig {
   log: (msg: string, extra?: Record<string, unknown>) => void;
   chat?: TelegramChat;
+  claude?: ClaudeChat;
   signalApproval?: ApprovalSignal;
   transcribe?: Transcriber | null;
   /** Emails non lus pour le briefing (null si Gmail non relié). */
@@ -188,6 +203,7 @@ export const MESSAGING_HELP = [
   '',
   '📎 Tu peux aussi envoyer une photo, un PDF ou un message vocal.',
   '👤 « @Nom ta demande » parle à un autre agent.',
+  '✳️ /claude — conversation directe avec Claude (comme sur claude.ai) · /fin pour revenir à ton agent · /modele opus|sonnet|haiku',
   '',
   '/agents — choisir l’agent qui te répond',
   '/missions — missions en cours (avec bouton Arrêter)',
@@ -551,6 +567,53 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
     });
   };
 
+  /** Conversation directe avec Claude : historique propre, coût imputé au budget de l'entreprise. */
+  const claudeTurn = async (
+    ctx: ChannelContext,
+    t: MessagingTransport,
+    text: string,
+    historyText: string,
+    attachments: ChatAttachment[] = [],
+  ): Promise<void> => {
+    if (!cfg.claude) {
+      await t.send(ctx.chatId, '✳️ Claude n’est pas disponible pour le moment.');
+      return;
+    }
+    const st = await getChatState(db, ctx.orgId, ctx.chatId);
+    const typing = (): Promise<void> =>
+      t.typing?.(ctx.chatId).catch(() => undefined) ?? Promise.resolve();
+    void typing();
+    const keepTyping = setInterval(() => void typing(), 4500);
+    try {
+      await appendTelegramMessage(db, {
+        orgId: ctx.orgId,
+        chatId: ctx.chatId,
+        role: 'user',
+        text: historyText,
+      });
+      const r = await cfg.claude({
+        orgId: ctx.orgId,
+        chatId: ctx.chatId,
+        model: (st.claudeModel as ClaudeModelChoice | null) ?? 'opus',
+        ...(attachments.length ? { attachments } : {}),
+      });
+      await appendTelegramMessage(db, {
+        orgId: ctx.orgId,
+        chatId: ctx.chatId,
+        role: 'assistant',
+        text: r.reply,
+        model: r.model ?? null,
+        costMicros: r.costMicros ?? null,
+      });
+      await t.send(ctx.chatId, r.reply || '…');
+    } catch (err) {
+      cfg.log('messagerie : Claude indisponible', { err: String(err).slice(0, 120) });
+      await t.send(ctx.chatId, '⚠️ Claude n’a pas pu répondre, réessaie dans un instant.');
+    } finally {
+      clearInterval(keepTyping);
+    }
+  };
+
   /* ---------- commandes ---------- */
 
   const sendAgents = async (ctx: ChannelContext, t: MessagingTransport): Promise<void> => {
@@ -583,7 +646,11 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
     t: MessagingTransport,
     agent: { id: string; name: string; title: string },
   ): Promise<void> => {
-    await updateChatState(db, ctx.orgId, ctx.chatId, { agentId: agent.id, awaiting: null });
+    await updateChatState(db, ctx.orgId, ctx.chatId, {
+      agentId: agent.id,
+      awaiting: null,
+      mode: 'agent',
+    });
     // Nouvel interlocuteur : nouvelle conversation (pas de mélange d'historique).
     await appendTelegramMessage(db, {
       orgId: ctx.orgId,
@@ -686,6 +753,73 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       case '/agents':
         await sendAgents(ctx, t);
         return true;
+      case '/claude': {
+        if (!cfg.claude) {
+          await t.send(
+            ctx.chatId,
+            '✳️ Claude n’est pas disponible pour le moment (clé IA absente sur le serveur).',
+          );
+          return true;
+        }
+        const st = await getChatState(db, ctx.orgId, ctx.chatId);
+        const model = (st.claudeModel as ClaudeModelChoice | null) ?? 'opus';
+        await updateChatState(db, ctx.orgId, ctx.chatId, { mode: 'claude', awaiting: null });
+        await appendTelegramMessage(db, {
+          orgId: ctx.orgId,
+          chatId: ctx.chatId,
+          role: 'reset',
+          text: 'claude',
+        });
+        const first = text
+          .trim()
+          .replace(/^\/claude(@\w+)?\s*/i, '')
+          .trim();
+        await t.send(
+          ctx.chatId,
+          `✳️ Nouvelle conversation avec Claude · ${CLAUDE_MODELS[model]}\nÉcris, envoie une photo, un PDF ou un vocal. /nouveau pour repartir de zéro · /modele pour changer de modèle · /fin pour revenir à ton agent.`,
+        );
+        if (first) await claudeTurn(ctx, t, first, first);
+        return true;
+      }
+      case '/fin':
+      case '/agent': {
+        const st = await getChatState(db, ctx.orgId, ctx.chatId);
+        if (st.mode !== 'claude') {
+          await t.send(
+            ctx.chatId,
+            'Tu parles déjà à ton agent. /claude pour ouvrir une conversation avec Claude.',
+          );
+          return true;
+        }
+        await updateChatState(db, ctx.orgId, ctx.chatId, { mode: 'agent' });
+        await appendTelegramMessage(db, {
+          orgId: ctx.orgId,
+          chatId: ctx.chatId,
+          role: 'reset',
+          text: 'agent',
+        });
+        const id = await currentAgent(ctx);
+        const a = id ? await db.agent.findFirst({ where: { id }, select: { name: true } }) : null;
+        await t.send(
+          ctx.chatId,
+          `👤 Conversation Claude fermée. Tu parles de nouveau à ${a?.name ?? 'ton agent'}.`,
+        );
+        return true;
+      }
+      case '/modele':
+      case '/model': {
+        const m = arg.replace(/[^a-z]/g, '') as ClaudeModelChoice;
+        if (!(m in CLAUDE_MODELS)) {
+          await t.send(
+            ctx.chatId,
+            `Modèles : /modele opus · /modele sonnet · /modele haiku\n${Object.values(CLAUDE_MODELS).join('\n')}`,
+          );
+          return true;
+        }
+        await updateChatState(db, ctx.orgId, ctx.chatId, { claudeModel: m });
+        await t.send(ctx.chatId, `✳️ Modèle de Claude : ${CLAUDE_MODELS[m]}.`);
+        return true;
+      }
       case '/missions':
         await sendMissions(ctx, t);
         return true;
@@ -1087,9 +1221,14 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
     const kindLabel =
       mime === 'application/pdf' ? `PDF${m.fileName ? ` « ${m.fileName} »` : ''}` : 'photo';
     const caption = m.caption?.trim() || 'Que contient ce fichier ? Résume l’essentiel.';
-    const ok = await chatWithAgent(ctx, t, agentId, caption, `[📎 ${kindLabel}] ${caption}`, [
+    const files = [
       { mime, data: file.bytes.toString('base64'), ...(m.fileName ? { name: m.fileName } : {}) },
-    ]);
+    ];
+    if ((await getChatState(db, ctx.orgId, ctx.chatId)).mode === 'claude') {
+      await claudeTurn(ctx, t, caption, `[📎 ${kindLabel}] ${caption}`, files);
+      return;
+    }
+    const ok = await chatWithAgent(ctx, t, agentId, caption, `[📎 ${kindLabel}] ${caption}`, files);
     if (!ok) await t.send(ctx.chatId, '⚠️ Je n’ai pas pu lire ce fichier pour le moment.');
   };
 
@@ -1116,6 +1255,10 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       }
     }
     if (await awaited(ctx, t, text)) return;
+    if ((await getChatState(db, ctx.orgId, ctx.chatId)).mode === 'claude') {
+      await claudeTurn(ctx, t, text, text);
+      return;
+    }
     const agentId = await currentAgent(ctx);
     if (!agentId) {
       await t.send(ctx.chatId, 'Choisis d’abord l’agent qui te répond : /agents');

@@ -80,6 +80,7 @@ export function createTelegramBridge(
     /** Conversation directe (worker : seul processus qui a accès au modèle). */
     chat?: TelegramChat;
     transcribe?: MessagingCoreConfig['transcribe'];
+    claude?: MessagingCoreConfig['claude'];
     mailDigest?: MessagingCoreConfig['mailDigest'];
   },
 ): TelegramBridge {
@@ -87,6 +88,7 @@ export function createTelegramBridge(
   const core = createMessagingCore(db, {
     log: cfg.log,
     ...(cfg.chat ? { chat: cfg.chat } : {}),
+    ...(cfg.claude ? { claude: cfg.claude } : {}),
     ...(cfg.signalApproval ? { signalApproval: cfg.signalApproval } : {}),
     ...(cfg.transcribe ? { transcribe: cfg.transcribe } : {}),
     ...(cfg.mailDigest ? { mailDigest: cfg.mailDigest } : {}),

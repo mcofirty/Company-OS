@@ -38,6 +38,8 @@ export async function updateChatState(
     briefingHour?: number | null;
     briefingTz?: string;
     lastBriefingOn?: string | null;
+    mode?: 'agent' | 'claude';
+    claudeModel?: string | null;
   },
 ): Promise<void> {
   await getChatState(db, orgId, chatId);

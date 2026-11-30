@@ -794,6 +794,10 @@ model ChatState {
   briefingHour   Int?     @default(8) @map("briefing_hour")
   briefingTz     String   @default("Europe/Paris") @map("briefing_tz")
   lastBriefingOn String?  @map("last_briefing_on")
+  /// agent (agent de l'entreprise) | claude (conversation directe avec Claude)
+  mode           String   @default("agent")
+  /// Modèle de la conversation Claude : opus | sonnet | haiku (défaut : opus).
+  claudeModel    String?  @map("claude_model")
   updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@index([orgId])

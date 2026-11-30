@@ -12,6 +12,7 @@ import {
   transcriberFromEnv,
 } from '@company-os/tools';
 import { createTelegramChat } from './telegram-chat';
+import { createClaudeChat } from './claude-chat';
 import { createActivities, liveProviderFromEnv } from './activities';
 import { createTemporalWorker, temporalLauncher } from './temporal';
 import { initTelemetry } from './telemetry';
@@ -90,6 +91,7 @@ const telegram = createTelegramBridge(db, {
     secretKey: connectorKey,
     mail: gmailClient,
   }),
+  claude: createClaudeChat({ db, provider: liveProvider, pricing: loadPricing() }),
   transcribe: transcriberFromEnv(process.env),
   mailDigest: createMailDigest(db, connectorKey),
 });
@@ -104,6 +106,7 @@ const metaChannels = createMetaBridge(db, {
     secretKey: connectorKey,
     mail: gmailClient,
   }),
+  claude: createClaudeChat({ db, provider: liveProvider, pricing: loadPricing() }),
   transcribe: transcriberFromEnv(process.env),
   mailDigest: createMailDigest(db, connectorKey),
 });

@@ -276,9 +276,10 @@ export async function recentTelegramMessages(
   orgId: string,
   chatId: string,
   limit = 16,
+  sinceHours = 24,
 ): Promise<{ role: 'user' | 'assistant'; text: string }[]> {
   const rows = await db.telegramMessage.findMany({
-    where: { orgId, chatId, createdAt: { gt: new Date(Date.now() - 24 * 3600_000) } },
+    where: { orgId, chatId, createdAt: { gt: new Date(Date.now() - sinceHours * 3600_000) } },
     orderBy: { createdAt: 'desc' },
     take: limit,
   });

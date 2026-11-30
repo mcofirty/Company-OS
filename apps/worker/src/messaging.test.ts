@@ -4,6 +4,7 @@ import { createAgentByAdmin, DEV_ADMIN, initLiveOrg, saveTelegram } from '@compa
 import { loadPricing, sealSecret } from '@company-os/policies';
 import { createTelegramBridge, type Transcriber } from '@company-os/tools';
 import { resetAndSeed, testDb } from '../../../tests/setup/helpers';
+import { createClaudeChat } from './claude-chat';
 import { createTelegramChat } from './telegram-chat';
 
 /**
@@ -116,7 +117,12 @@ const bridgeWith = (
       if (process.env['DEBUG_MSG']) console.log('LOG', m, JSON.stringify(e));
     },
     fetchImpl: fakeTelegram,
-    ...(provider ? { chat: createTelegramChat({ db, provider, pricing: loadPricing() }) } : {}),
+    ...(provider
+      ? {
+          chat: createTelegramChat({ db, provider, pricing: loadPricing() }),
+          claude: createClaudeChat({ db, provider, pricing: loadPricing() }),
+        }
+      : {}),
     transcribe,
     ...(mailDigest ? { mailDigest } : {}),
   });
@@ -385,5 +391,45 @@ describe('messagerie — actions d’administration (validées par le dirigeant)
       where: { orgId, scopeType: 'agent', scopeId: agentId },
     });
     expect(budget.limitMicros).toBe(12_000_000);
+  });
+});
+
+describe('messagerie — conversation directe avec Claude', () => {
+  it('/claude ouvre une conversation séparée, /modele change de modèle, /fin revient à l’agent', async () => {
+    const provider = new MockProvider([
+      reply('Bonjour, ici Padawan.'),
+      reply('Paris est la capitale de la France.'),
+      reply('Environ 2,1 millions d’habitants.'),
+      reply('Re-bonjour, ici Padawan.'),
+    ]);
+    const bridge = bridgeWith(provider);
+    say('salut');
+    await bridge.tick();
+    say('/claude quelle est la capitale de la France ?');
+    await bridge.tick();
+    expect(texts()).toContain('Paris est la capitale de la France.');
+    const first = provider.requests[1]!;
+    expect(first.system).toContain('Tu es Claude');
+    expect(first.model).toBe('claude-opus-5-5');
+    expect(first.webTools).toEqual({ search: true, fetch: true });
+    // Historique séparé : rien de la conversation avec l'agent.
+    expect(JSON.stringify(first.messages)).not.toContain('salut');
+
+    say('/modele sonnet');
+    await bridge.tick();
+    say('et sa population ?');
+    await bridge.tick();
+    const second = provider.requests[2]!;
+    expect(second.model).toBe('claude-sonnet-5-5');
+    expect(JSON.stringify(second.messages)).toContain('capitale de la France');
+    expect(texts().at(-1)).toBe('Environ 2,1 millions d’habitants.');
+
+    say('/fin');
+    await bridge.tick();
+    expect(texts().at(-1)).toContain('Tu parles de nouveau à Padawan');
+    say('re');
+    await bridge.tick();
+    expect(provider.requests[3]!.system).toContain('Tu es Padawan');
+    expect(texts().at(-1)).toBe('Re-bonjour, ici Padawan.');
   });
 });
