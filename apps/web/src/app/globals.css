@@ -5244,3 +5244,29 @@ kbd {
   max-height: 340px;
   overflow-y: auto;
 }
+
+/* Cartes sans barre de couleur latérale : une simple case en verre flouté, bien détachée du fond. */
+.tool-row,
+.tool-row.tone-danger,
+.tool-row.tone-success,
+.tool-row.tone-warning,
+.approval-row,
+.welcome,
+.org-node,
+.org-node.root,
+.org-node.pending {
+  border: 1px solid var(--outline);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  border-radius: 12px;
+}
+.org-node.pending {
+  border-style: dashed;
+}
+.tool-row:hover,
+.approval-row:hover {
+  border-color: var(--outline);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+}

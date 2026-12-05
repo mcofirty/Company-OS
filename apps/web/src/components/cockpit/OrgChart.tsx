@@ -132,7 +132,6 @@ export function OrgChart({
     return (
       <div
         className={`org-node${picked === a.id ? ' picked' : ''}${over === a.id ? ' drop' : ''}`}
-        style={{ borderTopColor: dept?.color }}
         draggable={canEdit}
         onDragStart={(e) => {
           e.dataTransfer.setData('text/plain', a.id);
