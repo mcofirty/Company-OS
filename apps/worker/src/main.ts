@@ -13,7 +13,11 @@ import {
 } from '@company-os/tools';
 import { createTelegramChat } from './telegram-chat';
 import { createClaudeChat } from './claude-chat';
+import { ensureWorkspaces } from '@company-os/db';
 import { createActivities, liveProviderFromEnv } from './activities';
+import { workspaceDefaultsFromEnv } from './workspaces/activities';
+import { createEgressProxy } from './workspaces/egress';
+import { createWorkspaceGateway, parseWorkspaceTokens } from './workspaces/gateway';
 import { createTemporalWorker, temporalLauncher } from './temporal';
 import { initTelemetry } from './telemetry';
 import { inlineLauncher, startClock, startOrgDispatchers, type RunLauncher } from './worker';
@@ -31,6 +35,14 @@ const Env = z.object({
   CONNECTOR_SECRET_KEY: z.string().optional(),
   /** Serveurs MCP en http:// ou sur réseau privé (développement uniquement). */
   CONNECTOR_ALLOW_PRIVATE_NETWORK: z.enum(['true', 'false']).default('false'),
+  /** Environnements de travail (agents Claude Code) : « ws-1:jeton,ws-2:jeton ». */
+  WORKSPACE_TOKENS: z.string().optional(),
+  WORKSPACE_GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
+  WORKSPACE_EGRESS_PORT: z.coerce.number().int().min(1).max(65535).default(4101),
+  /** Hôtes autorisés en plus de la liste par défaut (séparés par des virgules). */
+  WORKSPACE_ALLOWED_HOSTS: z.string().optional(),
+  /** « allowlist » (défaut) ou « open » (tout hôte public). */
+  WORKSPACE_EGRESS: z.enum(['allowlist', 'open']).default('allowlist'),
 });
 const env = Env.parse(process.env);
 if (env.APP_MODE !== 'demo') {
@@ -54,7 +66,38 @@ const activities = createActivities({
   }),
   pricing: loadPricing(),
   liveProvider,
+  workspaceDefaults: workspaceDefaultsFromEnv(process.env),
 });
+
+// Environnements de travail des agents Claude Code : passerelle interne (travaux + relais mesuré
+// des appels au modèle) et proxy de sortie filtré. Les conteneurs n'ont ni clé API ni base.
+const workspaceTokens = parseWorkspaceTokens(env.WORKSPACE_TOKENS);
+const workspaceServers: { close: () => unknown }[] = [];
+if (workspaceTokens.size > 0) {
+  await ensureWorkspaces(db, [...workspaceTokens.keys()]);
+  const gatewayServer = await createWorkspaceGateway({
+    db,
+    activities,
+    pricing: loadPricing(),
+    apiKey: process.env['ANTHROPIC_API_KEY'] || null,
+    tokens: workspaceTokens,
+    log: (msg, extra) => log(msg, extra ?? {}),
+    debug: process.env['WORKSPACE_GATEWAY_DEBUG'] === '1',
+  }).listen(env.WORKSPACE_GATEWAY_PORT);
+  const egressServer = await createEgressProxy({
+    tokens: workspaceTokens,
+    open: env.WORKSPACE_EGRESS === 'open',
+    extraHosts: (env.WORKSPACE_ALLOWED_HOSTS ?? '').split(',').filter(Boolean),
+    log: (msg, extra) => log(msg, extra ?? {}),
+  }).listen(env.WORKSPACE_EGRESS_PORT);
+  workspaceServers.push(gatewayServer, egressServer);
+  log('workspaces ready', {
+    slots: [...workspaceTokens.keys()],
+    gatewayPort: env.WORKSPACE_GATEWAY_PORT,
+    egressPort: env.WORKSPACE_EGRESS_PORT,
+    egress: env.WORKSPACE_EGRESS,
+  });
+}
 
 let launcher: RunLauncher;
 let stopWorker: () => Promise<void> = async () => undefined;
@@ -134,6 +177,7 @@ log('worker started', {
 const shutdown = async (): Promise<void> => {
   log('worker stopping');
   if (telegramTimer) clearInterval(telegramTimer);
+  for (const srv of workspaceServers) srv.close();
   await clock.stop();
   await dispatcher.stop();
   await stopWorker();

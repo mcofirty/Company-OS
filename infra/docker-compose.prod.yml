@@ -32,6 +32,25 @@ x-server: &server
     migrate: { condition: service_completed_successfully }
     temporal: { condition: service_healthy }
 
+x-agent: &agent
+  image: company-os-runner:${IMAGE_TAG:-latest}
+  profiles: [agents]
+  restart: unless-stopped
+  init: true
+  read_only: true
+  user: '1000:1000'
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  pids_limit: 512
+  mem_limit: ${AGENT_MEMORY:-1500m}
+  cpus: ${AGENT_CPUS:-1.5}
+  tmpfs: ['/tmp:size=128m,mode=1777']
+  networks: [agents]
+  depends_on:
+    worker: { condition: service_healthy }
+  environment: &agent-env
+    GATEWAY_URL: http://worker:4100
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -121,6 +140,15 @@ services:
       STT_API_KEY: ${STT_API_KEY:-}
       STT_API_URL: ${STT_API_URL:-}
       STT_MODEL: ${STT_MODEL:-}
+      # Agents Claude Code : jetons des environnements (créés par infra/deploy/agents.sh).
+      # Un jeton vide est ignoré ; sans jeton, la passerelle des environnements ne démarre pas.
+      WORKSPACE_TOKENS: ws-1:${WS_TOKEN_1:-},ws-2:${WS_TOKEN_2:-},ws-3:${WS_TOKEN_3:-},ws-4:${WS_TOKEN_4:-},ws-5:${WS_TOKEN_5:-},ws-6:${WS_TOKEN_6:-}
+      WORKSPACE_ALLOWED_HOSTS: ${WORKSPACE_ALLOWED_HOSTS:-}
+      WORKSPACE_EGRESS: ${WORKSPACE_EGRESS:-allowlist}
+      WORKSPACE_MAX_MINUTES: ${WORKSPACE_MAX_MINUTES:-}
+      WORKSPACE_MAX_COST_USD: ${WORKSPACE_MAX_COST_USD:-}
+    # Réseau interne « agents » : seul lien des environnements de travail avec la plateforme.
+    networks: [default, agents]
     # Pas de port HTTP : « vivant » = processus principal présent. Nécessaire car
     # `docker compose up --wait` refuse un conteneur sans healthcheck (selon la version).
     healthcheck:
@@ -141,6 +169,80 @@ services:
     ports: ['${WEB_PUBLISH:-127.0.0.1:3000}:3000']
     depends_on: [api]
 
+  # ---------------------------------------------------------------------------------------
+  # Environnements de travail des agents Claude Code (profil « agents », voir ADR-083).
+  # Un conteneur + un volume par agent. Isolement : réseau interne sans Internet (sortie par le
+  # proxy filtré du worker), utilisateur non root, système de fichiers en lecture seule hors du
+  # volume, aucune capacité Linux, mémoire/CPU/processus bornés, aucun secret de la plateforme.
+  # Démarrés par infra/deploy/agents.sh (AGENT_WORKSPACES environnements, 4 par défaut).
+  # ---------------------------------------------------------------------------------------
+  ws-1:
+    <<: *agent
+    build: { context: .., dockerfile: infra/docker/runner.Dockerfile }
+    environment:
+      <<: *agent-env
+      WORKSPACE_SLOT: ws-1
+      WORKSPACE_TOKEN: ${WS_TOKEN_1:-}
+      EGRESS_PROXY: http://ws-1:${WS_TOKEN_1:-}@worker:4101
+    volumes: [ws1data:/data, wsshared:/shared]
+  ws-2:
+    <<: *agent
+    pull_policy: never
+    environment:
+      <<: *agent-env
+      WORKSPACE_SLOT: ws-2
+      WORKSPACE_TOKEN: ${WS_TOKEN_2:-}
+      EGRESS_PROXY: http://ws-2:${WS_TOKEN_2:-}@worker:4101
+    volumes: [ws2data:/data, wsshared:/shared]
+  ws-3:
+    <<: *agent
+    pull_policy: never
+    environment:
+      <<: *agent-env
+      WORKSPACE_SLOT: ws-3
+      WORKSPACE_TOKEN: ${WS_TOKEN_3:-}
+      EGRESS_PROXY: http://ws-3:${WS_TOKEN_3:-}@worker:4101
+    volumes: [ws3data:/data, wsshared:/shared]
+  ws-4:
+    <<: *agent
+    pull_policy: never
+    environment:
+      <<: *agent-env
+      WORKSPACE_SLOT: ws-4
+      WORKSPACE_TOKEN: ${WS_TOKEN_4:-}
+      EGRESS_PROXY: http://ws-4:${WS_TOKEN_4:-}@worker:4101
+    volumes: [ws4data:/data, wsshared:/shared]
+  ws-5:
+    <<: *agent
+    pull_policy: never
+    environment:
+      <<: *agent-env
+      WORKSPACE_SLOT: ws-5
+      WORKSPACE_TOKEN: ${WS_TOKEN_5:-}
+      EGRESS_PROXY: http://ws-5:${WS_TOKEN_5:-}@worker:4101
+    volumes: [ws5data:/data, wsshared:/shared]
+  ws-6:
+    <<: *agent
+    pull_policy: never
+    environment:
+      <<: *agent-env
+      WORKSPACE_SLOT: ws-6
+      WORKSPACE_TOKEN: ${WS_TOKEN_6:-}
+      EGRESS_PROXY: http://ws-6:${WS_TOKEN_6:-}@worker:4101
+    volumes: [ws6data:/data, wsshared:/shared]
+
+networks:
+  # Pas de route vers Internet ni vers les autres services (base, Temporal, API).
+  agents:
+    internal: true
+
 volumes:
   pgdata:
   temporaldata:
+  ws1data:
+  ws2data:
+  ws3data:
+  ws4data:
+  ws5data:
+  ws6data:
+  wsshared:

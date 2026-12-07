@@ -78,11 +78,11 @@ describe('domaine', () => {
     expect(canTransitionTask('failed', 'queued')).toBe(true);
     expect(canTransitionTask('created', 'succeeded')).toBe(false);
   });
-  it('catalogue : 8 outils démo + plateforme + 5 outils réels (live), ids uniques', () => {
-    expect(TOOL_CATALOG).toHaveLength(14);
-    expect(new Set(TOOL_CATALOG.map((t) => t.id)).size).toBe(14);
+  it('catalogue : 8 outils démo + plateforme + 6 outils réels (live), ids uniques', () => {
+    expect(TOOL_CATALOG).toHaveLength(15);
+    expect(new Set(TOOL_CATALOG.map((t) => t.id)).size).toBe(15);
     const live = TOOL_CATALOG.filter((t) => toolAvailableIn(t, 'live')).map((t) => t.id);
-    expect(live.sort()).toEqual(['company', 'gmail', 'library', 'team', 'web']);
+    expect(live.sort()).toEqual(['comms', 'company', 'gmail', 'library', 'team', 'web']);
     // Aucun outil réel dans la démo, aucun outil fictif en live (sans autorisation explicite).
     expect(TOOL_CATALOG.filter((t) => toolAvailableIn(t, 'demo')).map((t) => t.id)).not.toContain(
       'web',

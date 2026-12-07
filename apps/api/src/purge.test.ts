@@ -23,7 +23,7 @@ describe('Serveur « réel uniquement »', () => {
     expect(await db.eventLog.count({ where: { orgId: DEMO_ORG.id } })).toBe(0);
     // Plus aucun outil fictif ; les outils réels et l'organisation live restent intacts.
     const tools = (await db.tool.findMany({ where: { orgId: null } })).map((t) => t.id).sort();
-    expect(tools).toEqual(['company', 'gmail', 'library', 'team', 'web']);
+    expect(tools).toEqual(['comms', 'company', 'gmail', 'library', 'team', 'web']);
     expect(await db.eventLog.count({ where: { orgId } })).toBe(liveEvents);
     // Idempotent.
     expect(await purgeDemoData(db)).toMatchObject({ organizations: 0, agents: 0 });

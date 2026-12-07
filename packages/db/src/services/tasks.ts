@@ -51,6 +51,10 @@ export interface CreateTaskInput {
   /** Mission en chaîne : chaîne et étape. */
   chainId?: string;
   chainStep?: number;
+  /** Plan de l'orchestrateur : tâches à terminer avant celle-ci, clé de l'étape, taille du plan. */
+  dependsOn?: string[];
+  planKey?: string;
+  planSize?: number;
 }
 
 /** Crée une tâche démo (statut `queued`) et émet `task.created`. Idempotent par clé. */
@@ -122,11 +126,10 @@ export async function createTaskInTx(
       );
     }
     const siblings = await tx.task.count({ where: { orgId, parentTaskId: parent.id } });
-    if (siblings >= DELEGATION_LIMITS.maxPerRun) {
-      throw new DomainError(
-        'POLICY_DENIED',
-        `Plus de ${DELEGATION_LIMITS.maxPerRun} délégations pour cette tâche`,
-      );
+    // Un plan (étapes déclarées d'un coup) peut dépasser la limite des délégations une à une.
+    const maxSiblings = Math.max(DELEGATION_LIMITS.maxPerRun, input.planSize ?? 0);
+    if (siblings >= maxSiblings) {
+      throw new DomainError('POLICY_DENIED', `Plus de ${maxSiblings} délégations pour cette tâche`);
     }
     // Cycle : le destinataire ne doit pas apparaître dans la chaîne des ancêtres.
     let cursor: typeof parent | null = parent;
@@ -181,6 +184,8 @@ export async function createTaskInTx(
       reviewOf: input.reviewOf ?? null,
       chainId: input.chainId ?? null,
       chainStep: input.chainStep ?? null,
+      dependsOn: input.dependsOn ?? [],
+      planKey: input.planKey ?? null,
     },
   });
   if (agent.activity === 'idle') {
@@ -285,7 +290,7 @@ export async function startNextTask(
     const { tx } = ctx;
     const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
     if (org.killSwitch) return null;
-    const task = await tx.task.findFirst({
+    const candidates = await tx.task.findMany({
       where: {
         orgId,
         status: 'queued',
@@ -294,7 +299,37 @@ export async function startNextTask(
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: { agent: true },
+      take: 40,
     });
+    // Plan de l'orchestrateur : une étape ne démarre qu'après la réussite de ses prérequis ;
+    // si l'un d'eux n'aboutit pas, elle est annulée (l'orchestrateur en est informé).
+    let task: (typeof candidates)[number] | null = null;
+    for (const c of candidates) {
+      if (c.dependsOn.length === 0) {
+        task = c;
+        break;
+      }
+      const deps = await tx.task.findMany({
+        where: { orgId, id: { in: c.dependsOn } },
+        select: { id: true, status: true, title: true },
+      });
+      const lost =
+        deps.find((d) => d.status === 'failed' || d.status === 'cancelled') ??
+        (deps.length < c.dependsOn.length ? { title: 'étape introuvable' } : null);
+      if (lost) {
+        await cancelTaskInTx(ctx, {
+          taskId: c.id,
+          reason: `Prérequis non abouti : ${lost.title}`.slice(0, 200),
+          actor: { kind: 'system', id: 'task-runner' },
+          retriedAs: null,
+        });
+        continue;
+      }
+      if (deps.every((d) => d.status === 'succeeded')) {
+        task = c;
+        break;
+      }
+    }
     if (!task) return null;
     const runId = randomUUID();
     // Démo : fournisseur scripté déterministe (aucun LLM). Live : modèle de la version active.
@@ -568,6 +603,9 @@ export const TRANSIENT_CODES = new Set([
   'RATE_LIMITED',
   'OVERLOADED',
   'TIMEOUT',
+  // Environnement de travail (agent Claude Code) indisponible ou interrompu trop de fois.
+  'WORKSPACE_OFFLINE',
+  'WORKSPACE_LOST',
 ]);
 export const MAX_AUTO_RETRIES = 2;
 /** Délai avant chaque nouvel essai : 1 min, puis 5 min. */

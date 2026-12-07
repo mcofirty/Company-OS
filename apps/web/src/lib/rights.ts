@@ -333,4 +333,6 @@ export const TOOL_PURPOSE: Record<string, string> = {
   web: 'Chercher sur Internet et lire des pages web (chaque recherche coûte environ 0,01 $).',
   gmail: 'Lire tes emails, préparer des brouillons et envoyer (chaque envoi attend ta validation).',
   team: 'Piloter une équipe : voir ses subordonnés, leur confier des missions, recruter (avec ta validation).',
+  comms:
+    'Échanger avec les autres agents : annuaire, messages reçus, envoi d’informations (aucun effet hors de l’entreprise).',
 };

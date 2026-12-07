@@ -40,6 +40,7 @@ import {
   type Pricing,
 } from '@company-os/policies';
 import { recordServerToolCalls } from './server-tools';
+import { createWorkspaceActivities, type WorkspaceDefaults } from './workspaces/activities';
 import type { ToolGateway } from '@company-os/tools';
 
 export interface ActivityDeps {
@@ -50,6 +51,8 @@ export interface ActivityDeps {
   liveProvider: LLMProvider | null;
   /** Fournisseur démo (scripté, sans appel externe). */
   demoProvider?: LLMProvider;
+  /** Limites par défaut d'un travail d'agent Claude Code. */
+  workspaceDefaults?: WorkspaceDefaults;
 }
 
 export interface PreparedRun {
@@ -201,6 +204,10 @@ export function createActivities(deps: ActivityDeps) {
   };
 
   return {
+    ...createWorkspaceActivities({
+      db,
+      ...(deps.workspaceDefaults ? { defaults: deps.workspaceDefaults } : {}),
+    }),
     async prepareRun(input: { runId: string }): Promise<PreparedRun> {
       const ctx = await loadRunContext(db, input.runId);
       const kind = TaskKindSchema.parse(ctx.task.kind);
@@ -228,11 +235,18 @@ export function createActivities(deps: ActivityDeps) {
         description: ctx.task.description,
         input: params,
       });
+      // Plan de l'orchestrateur : résultats des étapes dont celle-ci dépend (données).
+      const prereq = ctx.task.dependsOn.length
+        ? (await delegatedResults(db, { orgId: ctx.org.id, taskIds: ctx.task.dependsOn })).content
+        : '';
+      const withDeps = prereq
+        ? `${base}\n\n<resultats_des_etapes_precedentes>\n${prereq}\n</resultats_des_etapes_precedentes>`
+        : base;
       return {
         runId: input.runId,
         taskMessage: memory
-          ? `${base}\n\n<memoire_entreprise>\n${memory}\n</memoire_entreprise>`
-          : base,
+          ? `${withDeps}\n\n<memoire_entreprise>\n${memory}\n</memoire_entreprise>`
+          : withDeps,
         limits: ctx.version.limits,
         providerClass: ctx.org.mode === 'demo' ? 'demo' : 'llm',
       };

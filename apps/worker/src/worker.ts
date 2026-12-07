@@ -3,6 +3,7 @@ import {
   createTask,
   listRunningTasks,
   endDueMeetings,
+  reapWorkspaceJobs,
   rollBudgetPeriods,
   runDueSchedules,
   startNextTask,
@@ -225,6 +226,9 @@ export function startClock(
       if (rolled > 0) opts.log('budgets new period', { rolled });
       const ended = await endDueMeetings(db, new Date());
       if (ended > 0) opts.log('meetings ended', { ended });
+      // Travaux d'agents Claude Code sans signal (conteneur ou serveur redémarré) : reprise.
+      const reaped = await reapWorkspaceJobs(db, new Date());
+      if (reaped.requeued + reaped.lost > 0) opts.log('workspace jobs recovered', reaped);
     } catch (err) {
       opts.log('clock error', { error: err instanceof Error ? err.message : String(err) });
     } finally {

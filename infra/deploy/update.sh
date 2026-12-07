@@ -27,9 +27,15 @@ if [ ! -f /etc/cron.d/company-os-agent ]; then
   echo "==> Mises à jour automatiques activées (désactiver : AUTO_UPDATE=false dans .env.production)"
 fi
 mkdir -p "$APP_DIR/ops/requests" "$APP_DIR/ops/status" && chown 1000:1000 "$APP_DIR/ops/requests"
+# Jetons des environnements d'agents : créés avant le démarrage du worker, qui les lit.
+bash "$APP_DIR/infra/deploy/agents.sh" tokens || true
 echo "==> Reconstruction et redémarrage"
 compose build
 compose up -d --wait
+# Agents Claude Code (environnements de travail isolés) : jetons, image et conteneurs. Un échec
+# ici n'annule pas la mise à jour du QG ; l'agent hôte réessaie ensuite chaque minute.
+bash "$APP_DIR/infra/deploy/agents.sh" ensure ||
+  echo "==> Agents Claude Code non démarrés pour l'instant (détail ci-dessus) ; le QG est à jour."
 # Serveur « réel uniquement » (défaut) : la démonstration et ses données sont retirées.
 # Idempotent ; la base a été sauvegardée juste avant. Pour garder une démo : HIDE_DEMO_ORG=false.
 if [ "$(envget HIDE_DEMO_ORG)" != "false" ]; then

@@ -184,6 +184,106 @@ export async function assignToReport(
   return result;
 }
 
+export interface PlanStep {
+  key: string;
+  assignee: string;
+  title: string;
+  instructions: string;
+  dependsOn: string[];
+}
+
+/**
+ * Plan de l'orchestrateur : plusieurs missions confiées d'un coup à ses subordonnés directs, avec
+ * dépendances. Les étapes sans prérequis démarrent en parallèle ; chaque étape reçoit les
+ * résultats de ses prérequis ; un prérequis qui n'aboutit pas annule les étapes qui en dépendent.
+ */
+export async function planForReports(
+  db: Db,
+  input: {
+    orgId: string;
+    managerId: string;
+    parentTaskId: string | null;
+    steps: PlanStep[];
+    idempotencyKey: string;
+    causationId: string | null;
+  },
+): Promise<{ key: string; taskId: string; assignee: string; title: string }[]> {
+  const steps = input.steps;
+  if (steps.length < 1 || steps.length > 8) {
+    throw new DomainError('VALIDATION_ERROR', 'Un plan compte de 1 à 8 étapes');
+  }
+  const keys = new Set(steps.map((s) => s.key));
+  if (keys.size !== steps.length)
+    throw new DomainError('VALIDATION_ERROR', 'Clés d’étape en double');
+  for (const s of steps) {
+    const unknown = s.dependsOn.find((d) => !keys.has(d) || d === s.key);
+    if (unknown) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        `Étape ${s.key} : prérequis inconnu « ${unknown} »`,
+      );
+    }
+  }
+  // Ordre topologique (refuse les cycles).
+  const order: PlanStep[] = [];
+  const done = new Set<string>();
+  while (order.length < steps.length) {
+    const next = steps.filter((s) => !done.has(s.key) && s.dependsOn.every((d) => done.has(d)));
+    if (next.length === 0) throw new DomainError('VALIDATION_ERROR', 'Dépendances circulaires');
+    for (const s of next) {
+      order.push(s);
+      done.add(s.key);
+    }
+  }
+  const { result } = await withOrgTx(db, input.orgId, new Date(), async (ctx) => {
+    const reports = await ctx.tx.agent.findMany({
+      where: { orgId: ctx.orgId, managerId: input.managerId, deletedAt: null },
+      select: { id: true, name: true, status: true },
+    });
+    const norm = (x: string): string =>
+      x
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    const find = (who: string) =>
+      reports.find((r) => r.id === who.trim()) ??
+      reports.find((r) => norm(r.name) === norm(who)) ??
+      reports.find((r) => norm(r.name).startsWith(norm(who)));
+    const ids = new Map<string, string>();
+    const out: { key: string; taskId: string; assignee: string; title: string }[] = [];
+    for (const s of order) {
+      const a = find(s.assignee);
+      if (!a) {
+        throw new DomainError(
+          'POLICY_DENIED',
+          `Étape ${s.key} : « ${s.assignee} » n’est pas dans votre équipe directe (${reports.map((r) => r.name).join(', ') || 'aucun subordonné'})`,
+        );
+      }
+      if (a.status !== 'active') throw new DomainError('CONFLICT', `${a.name} n'est pas actif`);
+      const { task } = await createTaskInTx(ctx, {
+        kind: 'custom',
+        agentId: a.id,
+        mission: {
+          title: s.title.trim().slice(0, 120) || `Étape ${s.key}`,
+          instructions: s.instructions.trim().slice(0, 4000),
+        },
+        requester: { kind: 'agent', id: input.managerId },
+        ...(input.parentTaskId ? { parentTaskId: input.parentTaskId } : {}),
+        idempotencyKey: `${input.idempotencyKey}:${s.key}`,
+        causationId: input.causationId,
+        dependsOn: s.dependsOn.map((d) => ids.get(d)!),
+        planKey: s.key.slice(0, 40),
+        planSize: steps.length,
+      });
+      ids.set(s.key, task.id);
+      out.push({ key: s.key, taskId: task.id, assignee: a.name, title: task.title });
+    }
+    return out;
+  });
+  return result;
+}
+
 /** Pôle RH : zone « rh » ou nom « Ressources humaines » / « RH ». */
 export function isHrDepartment(d: { roomId: string; name: string }): boolean {
   return d.roomId === 'rh' || /ressources humaines|\brh\b|\bdrh\b/i.test(d.name);
@@ -319,6 +419,15 @@ export async function deleteAgent(
         retriedAs: null,
       });
     }
+    // Agent Claude Code : son environnement de travail est libéré (les fichiers restent sur le volume).
+    await tx.workspace.updateMany({
+      where: { agentId: agent.id },
+      data: { agentId: null, orgId: null, updatedAt: new Date() },
+    });
+    await tx.workspaceJob.updateMany({
+      where: { agentId: agent.id, status: { in: ['queued', 'running'] } },
+      data: { cancelRequested: true },
+    });
     // Subordonnés : rattachés au manager de l'agent supprimé.
     const reports = await tx.agent.findMany({
       where: { orgId, managerId: agent.id, deletedAt: null },

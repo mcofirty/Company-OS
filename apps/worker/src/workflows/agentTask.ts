@@ -33,6 +33,10 @@ const { checkApproval, expireApproval, checkTasks } = proxyActivities<Activities
   startToCloseTimeout: '15 seconds',
   retry: { maximumAttempts: 5 },
 });
+const { runtimeOf, startWorkspaceJob, checkWorkspaceJob } = proxyActivities<Activities>({
+  startToCloseTimeout: '20 seconds',
+  retry: { maximumAttempts: 8, initialInterval: '2 seconds', backoffCoefficient: 2 },
+});
 
 /** Signal envoyé par l'API quand un humain décide (docs/05 §5 : reprise par signal). */
 export const approvalDecidedSignal =
@@ -61,6 +65,35 @@ export async function agentTaskWorkflow(input: { runId: string }): Promise<LoopO
       if (isDecision(after)) return after;
     }
   };
+  // Agent Claude Code : le travail s'exécute dans son environnement ; le workflow attend le
+  // résultat (durable : survit aux redémarrages du worker et du serveur).
+  if ((await runtimeOf(input)) === 'workspace') {
+    let outcome: LoopOutcome;
+    try {
+      await startWorkspaceJob(input);
+      for (let i = 0; ; i++) {
+        const r = await checkWorkspaceJob(input);
+        if (r.done) {
+          outcome = r.outcome;
+          break;
+        }
+        await sleep(i < 24 ? '5 seconds' : '15 seconds');
+      }
+    } catch (err) {
+      if (isCancellation(err)) throw err;
+      outcome = {
+        status: 'failed',
+        reasonCode: 'TECHNICAL_ERROR',
+        summary: 'Erreur technique (service indisponible ou réseau) après plusieurs essais.',
+        result: null,
+        steps: 0,
+        costMicros: 0,
+        lastEventId: null,
+      };
+    }
+    await finishRun({ runId: input.runId, outcome });
+    return outcome;
+  }
   const prepared = await prepareRun(input);
   let outcome: LoopOutcome;
   try {

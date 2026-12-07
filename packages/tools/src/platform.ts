@@ -11,7 +11,11 @@ import {
   saveDocument,
   proposeAgentHire,
   proposeSubordinate,
+  agentInbox,
   assignToReport,
+  planForReports,
+  sendAgentMessage,
+  teamDirectory,
   mailCredentials,
   requestHire,
   teamOf,
@@ -402,6 +406,60 @@ PLATFORM_ADAPTERS.push(
   },
   {
     toolId: 'team',
+    action: 'plan',
+    kind: 'internal',
+    inputSchema: z.object({ steps: z.string().min(2).max(40_000) }).strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      await assertManager(ctx);
+      const Steps = z
+        .array(
+          z.object({
+            key: z.string().trim().min(1).max(40),
+            assignee: z.string().trim().min(1).max(80),
+            title: z.string().trim().min(1).max(200),
+            instructions: z.string().trim().min(10).max(6000),
+            dependsOn: z.array(z.string().trim().max(40)).max(8).default([]),
+          }),
+        )
+        .min(1)
+        .max(8);
+      let steps: z.infer<typeof Steps>;
+      try {
+        steps = Steps.parse(JSON.parse(input['steps']!));
+      } catch {
+        throw new ToolError(
+          'VALIDATION_ERROR',
+          false,
+          'Plan illisible : tableau JSON d’étapes {key, assignee, title, instructions, dependsOn} attendu',
+        );
+      }
+      try {
+        const created = await planForReports(ctx.db, {
+          orgId: ctx.orgId,
+          managerId: ctx.agentId,
+          parentTaskId: ctx.taskId,
+          steps,
+          idempotencyKey: `inv:${ctx.invocationId}`,
+          causationId: ctx.causationId,
+        });
+        return {
+          summary: `Plan lancé : ${created.length} étape(s)`.slice(0, 200),
+          data: {
+            taskIds: created.map((c) => c.taskId),
+            steps: created,
+            next: 'Appelle team.wait avec « toutes » pour recevoir les résultats.',
+          },
+        };
+      } catch (e) {
+        return asToolError(e);
+      }
+    },
+  },
+  {
+    toolId: 'team',
     action: 'wait',
     kind: 'internal',
     inputSchema: z.object({ taskIds: str(2000) }).strict(),
@@ -596,6 +654,65 @@ PLATFORM_ADAPTERS.push(
         summary: `Email « ${input['subject']} » envoyé à ${input['to']}`.slice(0, 200),
         data: { messageId: r.messageId },
       };
+    },
+  },
+);
+
+/** Messagerie d'équipe (organisations live) : annuaire, messages reçus, envoi à un agent. */
+PLATFORM_ADAPTERS.push(
+  {
+    toolId: 'comms',
+    action: 'directory',
+    kind: 'internal',
+    inputSchema: z.object({ focus: clip(80) }).strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      const agents = await teamDirectory(ctx.db, ctx.orgId, input['focus'] || 'tout');
+      return { summary: `Annuaire : ${agents.length} agent(s)`, data: { agents } };
+    },
+  },
+  {
+    toolId: 'comms',
+    action: 'inbox',
+    kind: 'internal',
+    inputSchema: z.object({ filter: clip(40) }).strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      const all = /tout/i.test(input['filter'] ?? '');
+      const messages = await agentInbox(ctx.db, {
+        orgId: ctx.orgId,
+        agentId: ctx.agentId,
+        unreadOnly: !all,
+        markRead: true,
+      });
+      return { summary: `${messages.length} message(s)`, data: { messages } };
+    },
+  },
+  {
+    toolId: 'comms',
+    action: 'send',
+    kind: 'internal',
+    inputSchema: z.object({ to: clip(80, 1), text: clip(4000, 2) }).strict(),
+    outputSchema: Out,
+    simulatedLatencyMs: 0,
+    summarize: (o: unknown) => (o as Out).summary,
+    async invoke(ctx, input) {
+      try {
+        const m = await sendAgentMessage(ctx.db, {
+          orgId: ctx.orgId,
+          fromAgentId: ctx.agentId,
+          to: input['to']!,
+          text: input['text']!,
+          taskId: ctx.taskId,
+        });
+        return { summary: `Message remis à ${m.to}`.slice(0, 200), data: { messageId: m.id } };
+      } catch (e) {
+        return asToolError(e);
+      }
     },
   },
 );

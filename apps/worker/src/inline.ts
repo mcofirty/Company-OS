@@ -11,6 +11,17 @@ export async function runAgentTaskInline(
   runId: string,
   pollMs = 300,
 ): Promise<LoopOutcome> {
+  if ((await acts.runtimeOf({ runId })) === 'workspace') {
+    await acts.startWorkspaceJob({ runId });
+    for (;;) {
+      const r = await acts.checkWorkspaceJob({ runId });
+      if (r.done) {
+        await acts.finishRun({ runId, outcome: r.outcome });
+        return r.outcome;
+      }
+      await new Promise((res) => setTimeout(res, pollMs));
+    }
+  }
   const prepared = await acts.prepareRun({ runId });
   const outcome = await agentLoop(
     {

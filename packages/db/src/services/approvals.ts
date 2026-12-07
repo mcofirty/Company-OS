@@ -362,6 +362,76 @@ export async function proposeSubordinate(
   return result;
 }
 
+const clipPreview = (p: Preview): Preview =>
+  Object.fromEntries(
+    Object.entries(p ?? {})
+      .slice(0, 30)
+      .map(([k, v]) => [
+        k.slice(0, 60),
+        typeof v === 'string'
+          ? v.length > 300
+            ? `${v.slice(0, 297)}…`
+            : v
+          : Array.isArray(v)
+            ? v.slice(0, 20).map((x) => String(x).slice(0, 80))
+            : v,
+      ]),
+  );
+
+/**
+ * Demande de validation d'une commande d'un agent Claude Code (action qui sort de son
+ * environnement : publier, déployer, envoyer…). Idempotente par (travail, appel d'outil).
+ */
+export async function requestWorkspaceApproval(
+  db: Db,
+  input: {
+    orgId: string;
+    agentId: string;
+    taskId: string;
+    action: string;
+    riskReason: string;
+    safePreview: Preview;
+    idempotencyKey: string;
+    now?: Date;
+  },
+): Promise<{ approvalId: string; status: string }> {
+  const now = input.now ?? new Date();
+  const { result } = await withOrgTx(db, input.orgId, now, async (ctx) => {
+    const { tx, orgId } = ctx;
+    const existing = await tx.approvalRequest.findUnique({
+      where: { orgId_idempotencyKey: { orgId, idempotencyKey: input.idempotencyKey } },
+    });
+    if (existing) return { approvalId: existing.id, status: existing.status };
+    const task = await tx.task.findFirst({ where: { id: input.taskId, orgId } });
+    if (!task) throw new DomainError('NOT_FOUND', 'Mission introuvable');
+    const row = await tx.approvalRequest.create({
+      data: {
+        id: randomUUID(),
+        orgId,
+        kind: 'tool_action',
+        agentId: input.agentId,
+        taskId: input.taskId,
+        invocationId: null,
+        toolId: 'workspace',
+        action: input.action.slice(0, 64),
+        riskReason: input.riskReason.slice(0, 280),
+        safePreview: input.safePreview,
+        payload: {},
+        idempotencyKey: input.idempotencyKey,
+        requestedAt: now,
+        deadlineAt: new Date(now.getTime() + DEFAULT_DEADLINE_MS),
+      },
+    });
+    await tx.agent.updateMany({
+      where: { id: input.agentId, activity: 'working' },
+      data: { activity: 'waiting_approval' },
+    });
+    emitRequested(ctx, row, task.correlationId, null);
+    return { approvalId: row.id, status: row.status };
+  });
+  return result;
+}
+
 function emitRequested(
   ctx: OrgTxContext,
   row: {
@@ -398,7 +468,9 @@ function emitRequested(
       toolId: row.toolId,
       action: row.action,
       riskReason: row.riskReason.slice(0, 280),
-      safePreview: row.safePreview as Preview,
+      // L'événement porte un aperçu court (contrat : 300 caractères par champ) ; la demande en
+      // base garde l'aperçu complet (corps d'email, commande), lu par le QG et la messagerie.
+      safePreview: clipPreview(row.safePreview as Preview),
       deadlineAt: row.deadlineAt.toISOString(),
     },
   });
@@ -478,6 +550,13 @@ export async function decideApproval(
       },
     });
 
+    if (a.kind === 'tool_action' && !a.invocationId) {
+      // Commande d'un agent Claude Code : il reprend son travail (ou adapte sa suite si refusée).
+      await tx.agent.updateMany({
+        where: { id: a.agentId, activity: 'waiting_approval' },
+        data: { activity: 'working' },
+      });
+    }
     if (a.kind === 'tool_action' && a.invocationId) {
       await tx.agent.updateMany({
         where: { id: a.agentId, activity: 'waiting_approval' },

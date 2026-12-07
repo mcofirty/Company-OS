@@ -508,6 +508,17 @@ TOOL_CATALOG.push({
       ],
     },
     {
+      action: 'plan',
+      kind: 'write',
+      risk: 'internal_write',
+      label: 'Lancer un plan de missions avec dépendances (en parallèle quand c’est possible)',
+      input: {
+        field: 'steps',
+        description:
+          'Tableau JSON de 2 à 8 étapes : [{"key":"a","assignee":"identifiant ou nom d’un subordonné direct","title":"titre court","instructions":"consignes complètes et autonomes, résultat attendu","dependsOn":["clés des étapes à terminer avant"]}]. Une étape reçoit automatiquement les résultats de ses prérequis.',
+      },
+    },
+    {
       action: 'wait',
       kind: 'read',
       risk: 'read',
@@ -565,6 +576,50 @@ TOOL_CATALOG.push({
             'Besoin : missions du poste, compétences, outils souhaités, livrables attendus',
         },
         { field: 'justification', description: 'Pourquoi ce poste est nécessaire maintenant' },
+      ],
+    },
+  ],
+});
+
+/**
+ * Messagerie d'équipe (organisations live) : information partagée entre agents. Une demande de
+ * travail reste une mission (outil Équipe) ; un message ne déclenche aucune exécution.
+ */
+export const COMMS_TOOL_ID = 'comms';
+TOOL_CATALOG.push({
+  id: COMMS_TOOL_ID,
+  name: 'Messagerie d’équipe',
+  code: 'MSG',
+  category: 'coordination',
+  color: '#5b7cfa',
+  availability: 'live',
+  actions: [
+    {
+      action: 'directory',
+      kind: 'read',
+      risk: 'read',
+      label: 'Voir qui fait quoi dans l’entreprise (agents, rôles, disponibilité)',
+      input: { field: 'focus', description: '« tout » ou un mot du nom ou du poste' },
+    },
+    {
+      action: 'inbox',
+      kind: 'read',
+      risk: 'read',
+      label: 'Lire les messages reçus des autres agents',
+      input: { field: 'filter', description: '« non lus » ou « tout »' },
+    },
+    {
+      action: 'send',
+      kind: 'write',
+      risk: 'internal_write',
+      label: 'Envoyer un message à un agent (ou à toute l’équipe)',
+      input: { field: 'to', description: 'Nom ou identifiant de l’agent, ou « tous »' },
+      moreInputs: [
+        {
+          field: 'text',
+          description:
+            'Message utile et autonome (contexte, information, chemin d’un fichier partagé)',
+        },
       ],
     },
   ],

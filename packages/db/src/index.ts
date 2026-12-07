@@ -30,3 +30,5 @@ export * from './services/org';
 export * from './services/insights';
 export * from './services/agent-ops';
 export * from './services/messaging';
+export * from './services/workspaces';
+export * from './services/comms';

@@ -85,7 +85,7 @@ export async function delegatedResults(
     const d = docs.filter((x) => x.taskId === t.id);
     return [
       `### ${t.agent.name} — « ${clip(t.title, 100)} » : ${label[t.status] ?? `encore ${t.status}`}`,
-      clip(t.resultSummary ?? t.failureCode ?? '(pas de résultat)', 1500),
+      clip(t.resultText ?? t.resultSummary ?? t.failureCode ?? '(pas de résultat)', 5000),
       ...(d.length > 0
         ? [`Documents : ${d.map((x) => `« ${x.title} » (id ${x.id})`).join(', ')}`]
         : []),

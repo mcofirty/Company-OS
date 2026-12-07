@@ -89,5 +89,10 @@ if [ "$(envget AUTO_UPDATE)" != "false" ] && [ $((10#$(date +%M) % 10)) -eq 0 ];
     fi
   fi
 fi
+# 3) Agents Claude Code : remis en place s'il manque un jeton, l'image ou un conteneur (par
+#    exemple juste après une mise à jour automatique, ou après un redémarrage du serveur).
+if [ -x "$APP_DIR/infra/deploy/agents.sh" ]; then
+  bash "$APP_DIR/infra/deploy/agents.sh" ensure quick >>/var/log/company-os-agents.log 2>&1 || true
+fi
 write_status agent.json "{\"seenAt\":\"$(now)\",\"autoUpdate\":$([ "$(envget AUTO_UPDATE)" = "false" ] && echo false || echo true)}"
 index_backups
