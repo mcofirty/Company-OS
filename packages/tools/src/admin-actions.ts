@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { choiceOfPolicy, TOOL_CATALOG, toolAvailableIn } from '@company-os/contracts';
 import {
   addAgentCatalogTool,
+  bindWorkspace,
   cancelTask,
   createAgentByAdmin,
   deleteAgent,
@@ -10,12 +11,15 @@ import {
   retryTask,
   setAgentLifecycle,
   setSystemPaused,
+  unbindWorkspace,
   updateAgentVersion,
   updateBudgetLimit,
   updateReporting,
   validateGrants,
+  workspaceOfAgent,
   type Db,
 } from '@company-os/db';
+import { claudeTeamLines, planClaudeTeam, setupClaudeTeam } from './claude-team';
 
 /**
  * Actions d'administration depuis la messagerie. L'agent de conversation ne fait que PROPOSER
@@ -69,6 +73,29 @@ export const AdminActionSchema = z.discriminatedUnion('type', [
     agent: z.string().trim().min(1).max(60),
     manager: z.string().trim().max(60).nullable(),
     role: z.enum(['manager', 'specialist']).optional(),
+  }),
+  // Agents Claude Code (environnements de travail isolés).
+  z.object({
+    type: z.literal('setup_claude_team'),
+    agents: z
+      .array(
+        z.object({
+          name: z.string().trim().min(2).max(40),
+          title: z.string().trim().min(2).max(60),
+          goal: z.string().trim().min(5).max(300),
+          instructions: z.string().trim().min(20).max(4000),
+        }),
+      )
+      .min(1)
+      .max(6)
+      .optional(),
+  }),
+  z.object({ type: z.literal('assign_workspace'), agent: z.string().trim().min(1).max(60) }),
+  z.object({ type: z.literal('release_workspace'), agent: z.string().trim().min(1).max(60) }),
+  z.object({
+    type: z.literal('set_model'),
+    agent: z.string().trim().min(1).max(60),
+    model: z.enum(['auto', 'economy', 'balanced', 'quality']),
   }),
   z.object({ type: z.literal('cancel_missions'), scope: z.enum(['bloquees', 'toutes']) }),
   z.object({ type: z.literal('retry_blocked') }),
@@ -175,6 +202,13 @@ function expandTools(tools: string[], role: string): Record<string, string[]> {
   }
   return out;
 }
+
+const MODEL_LABEL = {
+  auto: 'automatique (selon la mission)',
+  economy: 'léger (Haiku)',
+  balanced: 'équilibré (Sonnet)',
+  quality: 'le plus puissant (Opus)',
+} as const;
 
 const toolsLabel = (g: Record<string, string[]>): string =>
   Object.entries(g)
@@ -301,6 +335,53 @@ export async function resolveAdminAction(
         extra: { managerId: m?.id ?? null },
         title: `⑂ Rattacher ${r.name} ${m ? `à ${m.name}` : 'directement à toi'}`,
         lines: a.role ? [`Rôle : ${a.role === 'manager' ? 'manager' : 'spécialiste'}`] : [],
+      };
+    }
+    case 'setup_claude_team': {
+      const plan = await planClaudeTeam(db, { orgId, ...(a.agents ? { members: a.agents } : {}) });
+      return {
+        ...base,
+        agentIds: [],
+        title: `🤖 Mettre en place l’équipe Claude Code (${plan.members.length} agent(s) + chef d’orchestre)`,
+        lines: claudeTeamLines(plan),
+      };
+    }
+    case 'assign_workspace': {
+      const r = pick(all, a.agent);
+      if (await workspaceOfAgent(db, r.id)) {
+        throw new DomainError('CONFLICT', `${r.name} a déjà un environnement Claude Code.`);
+      }
+      return {
+        ...base,
+        agentIds: [r.id],
+        title: `💻 Donner un environnement Claude Code à ${r.name}`,
+        lines: [
+          'Ses missions s’exécuteront dans son propre environnement isolé (terminal, fichiers, mémoire).',
+          'Missions plus puissantes mais plus coûteuses ; commandes sensibles toujours soumises à ta validation.',
+        ],
+      };
+    }
+    case 'release_workspace': {
+      const r = pick(all, a.agent);
+      if (!(await workspaceOfAgent(db, r.id))) {
+        throw new DomainError('CONFLICT', `${r.name} n’a pas d’environnement Claude Code.`);
+      }
+      return {
+        ...base,
+        agentIds: [r.id],
+        title: `↩️ Retirer l’environnement Claude Code de ${r.name}`,
+        lines: [
+          'Il redevient un agent classique. Les fichiers restent sur le volume de l’environnement, qui devient libre pour un autre agent.',
+        ],
+      };
+    }
+    case 'set_model': {
+      const r = pick(all, a.agent);
+      return {
+        ...base,
+        agentIds: [r.id],
+        title: `🧠 Modèle de ${r.name} : ${MODEL_LABEL[a.model]}`,
+        lines: ['Un modèle plus puissant coûte plus cher par mission.'],
       };
     }
     case 'cancel_missions':
@@ -507,6 +588,59 @@ export async function executeAdminAction(
           reason,
         });
         return 'rattachement mis à jour';
+      });
+      break;
+    case 'setup_claude_team': {
+      const out = await setupClaudeTeam(db, {
+        orgId,
+        adminId,
+        reason,
+        ...(a.agents ? { members: a.agents } : {}),
+      });
+      report.push(
+        ...out.report,
+        '',
+        'Écris maintenant ta demande à Maestro (« @Maestro … ») : il la répartit dans l’équipe. /equipe pour suivre l’état.',
+      );
+      break;
+    }
+    case 'assign_workspace':
+      await each(async (id) => {
+        const slot = await bindWorkspace(db, { orgId, agentId: id });
+        return `environnement ${slot} attribué`;
+      });
+      break;
+    case 'release_workspace':
+      await each(async (id) => {
+        const busy = await db.workspaceJob.count({
+          where: { agentId: id, status: { in: ['queued', 'running'] } },
+        });
+        if (busy > 0) {
+          throw new DomainError(
+            'CONFLICT',
+            'une mission est en cours dans son environnement (arrête-la d’abord)',
+          );
+        }
+        await unbindWorkspace(db, id);
+        return 'environnement libéré';
+      });
+      break;
+    case 'set_model':
+      await each(async (id) => {
+        const v = await db.agentVersion.findFirstOrThrow({
+          where: { agentId: id },
+          orderBy: { version: 'desc' },
+        });
+        const out = await updateAgentVersion(db, {
+          orgId,
+          actorId: adminId,
+          agentId: id,
+          goal: v.goal,
+          instructions: v.instructions,
+          modelTier: a.model,
+          note: reason,
+        });
+        return `modèle ${MODEL_LABEL[a.model]} (version ${out.version})`;
       });
       break;
     case 'cancel_missions': {

@@ -28,7 +28,9 @@ const DENY: [RegExp, string][] = [
 ];
 
 const ASK: [RegExp, string][] = [
-  [/\bgit\s+(-[^\s]+\s+)*push\b/, 'publier du code (git push)'],
+  // « git … push » dans la même commande, options avec argument comprises (git -C dossier push) ;
+  // « git stash push » reste local.
+  [/\bgit\b[^|;&]*(?<!\bstash\s)\bpush\b/, 'publier du code (git push)'],
   [
     /\bgh\s+(pr\s+(create|merge|close)|release|repo\s+(create|delete)|workflow\s+run|secret)\b/,
     'action GitHub',

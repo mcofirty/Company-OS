@@ -53,6 +53,18 @@ export async function estimateMission(
     tokens = median(history.map((h) => h.tokens));
     cost = median(history.map((h) => h.costMicros));
     basis = `d’après ses ${history.length} dernières missions`;
+  } else if (r.workspace) {
+    // Agent Claude Code : quelques dizaines d'étapes, contexte relu en cache à chaque étape.
+    const usage = {
+      inputTokens: 20_000,
+      outputTokens: 12_000,
+      cacheReadTokens: 25 * 28_000,
+      cacheWriteTokens: 60_000,
+    };
+    tokens =
+      usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+    cost = costMicros(pricing, model, usage) ?? 600_000;
+    basis = 'estimation pour un agent Claude Code (pas encore assez d’historique)';
   } else {
     // Étapes probables : plus pour un manager (délégation) et avec la recherche web.
     const steps =
@@ -77,7 +89,10 @@ export async function estimateMission(
     tierLabel: TIER_LABEL[tier] ?? MODEL_TIERS[tier].label,
     tokens,
     costMicros: cost,
-    capMicros: cost + CAP_MARGIN_MICROS,
+    // Agent Claude Code : durée de travail très variable, le plafond laisse le double de marge.
+    capMicros: r.workspace
+      ? Math.max(cost * 2, cost + CAP_MARGIN_MICROS)
+      : cost + CAP_MARGIN_MICROS,
     basis,
   };
 }

@@ -37,6 +37,8 @@ const Env = z.object({
   CONNECTOR_ALLOW_PRIVATE_NETWORK: z.enum(['true', 'false']).default('false'),
   /** Environnements de travail (agents Claude Code) : « ws-1:jeton,ws-2:jeton ». */
   WORKSPACE_TOKENS: z.string().optional(),
+  /** Nombre d'environnements démarrés sur ce serveur (vide : tous ceux qui ont un jeton). */
+  WORKSPACE_COUNT: z.string().optional(),
   WORKSPACE_GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
   WORKSPACE_EGRESS_PORT: z.coerce.number().int().min(1).max(65535).default(4101),
   /** Hôtes autorisés en plus de la liste par défaut (séparés par des virgules). */
@@ -71,7 +73,10 @@ const activities = createActivities({
 
 // Environnements de travail des agents Claude Code : passerelle interne (travaux + relais mesuré
 // des appels au modèle) et proxy de sortie filtré. Les conteneurs n'ont ni clé API ni base.
-const workspaceTokens = parseWorkspaceTokens(env.WORKSPACE_TOKENS);
+const workspaceCount = /^[0-6]$/.test(env.WORKSPACE_COUNT ?? '')
+  ? Number(env.WORKSPACE_COUNT)
+  : null;
+const workspaceTokens = parseWorkspaceTokens(env.WORKSPACE_TOKENS, workspaceCount);
 const workspaceServers: { close: () => unknown }[] = [];
 if (workspaceTokens.size > 0) {
   await ensureWorkspaces(db, [...workspaceTokens.keys()]);

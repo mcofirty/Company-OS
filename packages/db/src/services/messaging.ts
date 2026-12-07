@@ -213,6 +213,13 @@ export async function missionsInProgress(db: Db, orgId: string) {
       orderBy: { requestedAt: 'asc' },
       take: 50,
     });
+    // Agent Claude Code : les étapes viennent de son environnement (commandes, fichiers, reprises).
+    const job = await db.workspaceJob.findFirst({
+      where: { orgId, taskId: t.id },
+      orderBy: { createdAt: 'desc' },
+      select: { progress: true, status: true, turns: true },
+    });
+    const live = Array.isArray(job?.progress) ? (job.progress as { label?: unknown }[]) : [];
     out.push({
       taskId: t.id,
       chatId: th.chatId,
@@ -221,10 +228,19 @@ export async function missionsInProgress(db: Db, orgId: string) {
       title: t.title,
       status: t.status,
       startedAt: t.startedAt,
-      steps: invs.map((i) => ({
-        label: toolAction(i.toolId, i.action)?.label ?? toolById(i.toolId)?.name ?? i.toolId,
-        status: i.status,
-      })),
+      steps: job
+        ? live
+            .filter((p) => typeof p.label === 'string')
+            .map((p, i, all) => ({
+              label: String(p.label).slice(0, 90),
+              status: i === all.length - 1 && job.status === 'running' ? 'running' : 'succeeded',
+            }))
+        : invs.map((i) => ({
+            label: toolAction(i.toolId, i.action)?.label ?? toolById(i.toolId)?.name ?? i.toolId,
+            status: i.status,
+          })),
+      /** Nombre de tours de l'agent Claude Code (null pour un agent classique). */
+      turns: job ? job.turns : null,
     });
   }
   return out;
@@ -445,4 +461,52 @@ export async function claimChannelPayload(db: Db, id: string): Promise<boolean> 
     data: { processedAt: new Date() },
   });
   return n.count === 1;
+}
+
+/* ---------- alertes poussées ---------- */
+
+/**
+ * Alertes de budget survenues depuis le dernier envoi sur cette conversation (une seule fois
+ * chacune : le curseur `lastAlertAt` avance à chaque lecture).
+ */
+export async function budgetAlertsToPush(
+  db: Db,
+  orgId: string,
+  chatId: string,
+  now = new Date(),
+): Promise<{ level: string; text: string }[]> {
+  const state = await getChatState(db, orgId, chatId);
+  const rows = await db.alert.findMany({
+    where: {
+      orgId,
+      createdAt: { gt: state.lastAlertAt },
+      title: { startsWith: 'Budget ' },
+      level: { in: ['warning', 'critical'] },
+    },
+    orderBy: { eventSeq: 'asc' },
+    take: 5,
+  });
+  if (rows.length === 0) return [];
+  await db.chatState.update({ where: { chatId }, data: { lastAlertAt: now } });
+  const agents = await db.agent.findMany({
+    where: {
+      orgId,
+      id: { in: rows.filter((r) => r.resourceType === 'agent').map((r) => r.resourceId) },
+    },
+    select: { id: true, name: true },
+  });
+  return rows.map((r) => {
+    const pct = /(\d+) %/.exec(r.title)?.[1] ?? '';
+    const who =
+      r.resourceType === 'agent'
+        ? `de ${agents.find((a) => a.id === r.resourceId)?.name ?? 'un agent'}`
+        : 'de l’entreprise';
+    return {
+      level: r.level,
+      text:
+        r.level === 'critical'
+          ? `Budget ${who} atteint (${pct} %) : ses missions s’arrêtent jusqu’au mois prochain ou jusqu’à ce que tu l’augmentes.`
+          : `Budget ${who} consommé à ${pct} %.`,
+    };
+  });
 }

@@ -167,7 +167,15 @@ export async function listSchedules(db: Db, orgId: string, agentId?: string) {
 /** Création ou modification d'une planification (administrateur). */
 export async function saveSchedule(
   db: Db,
-  input: { orgId: string; actorId: string; id?: string; req: ScheduleRequest; now?: Date },
+  input: {
+    orgId: string;
+    actorId: string;
+    id?: string;
+    req: ScheduleRequest;
+    /** Conversation de messagerie à prévenir à chaque exécution (création depuis la messagerie). */
+    notifyChatId?: string;
+    now?: Date;
+  },
 ): Promise<ScheduleView> {
   const now = input.now ?? new Date();
   const { req } = input;
@@ -219,7 +227,13 @@ export async function saveSchedule(
       emitSchedule(ctx, { kind: 'user', id: input.actorId }, row, change);
     } else {
       row = await ctx.tx.schedule.create({
-        data: { id: randomUUID(), orgId: ctx.orgId, createdBy: `user:${input.actorId}`, ...data },
+        data: {
+          id: randomUUID(),
+          orgId: ctx.orgId,
+          createdBy: `user:${input.actorId}`,
+          notifyChatId: input.notifyChatId ?? null,
+          ...data,
+        },
       });
       emitSchedule(ctx, { kind: 'user', id: input.actorId }, row, 'created');
     }
@@ -300,6 +314,14 @@ export async function runDueSchedules(
         costCapMicros: s.maxCostMicros,
         scheduleId: s.id,
       });
+      // Planification créée depuis la messagerie : le compte rendu de cette exécution y sera remis.
+      if (s.notifyChatId) {
+        await ctx.tx.telegramThread.upsert({
+          where: { taskId: task.id },
+          create: { orgId: ctx.orgId, taskId: task.id, chatId: s.notifyChatId },
+          update: {},
+        });
+      }
       await ctx.tx.schedule.update({
         where: { id: s.id },
         data: {

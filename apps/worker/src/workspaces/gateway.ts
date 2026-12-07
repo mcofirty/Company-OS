@@ -311,9 +311,18 @@ export function createWorkspaceGateway(deps: WorkspaceGatewayDeps) {
 }
 
 /** « ws-1:jeton,ws-2:jeton » → table des jetons (jetons de moins de 24 caractères refusés). */
-export function parseWorkspaceTokens(raw: string | undefined): Map<string, string> {
+/**
+ * « ws-1:jeton,ws-2:jeton… » → emplacements utilisables. `count` (nombre d'environnements
+ * réellement démarrés sur ce serveur) limite la liste aux premiers : un emplacement sans conteneur
+ * ne doit pas pouvoir être attribué à un agent.
+ */
+export function parseWorkspaceTokens(
+  raw: string | undefined,
+  count?: number | null,
+): Map<string, string> {
   const out = new Map<string, string>();
   for (const part of (raw ?? '').split(',')) {
+    if (count !== undefined && count !== null && out.size >= count) break;
     const i = part.indexOf(':');
     if (i <= 0) continue;
     const slot = part.slice(0, i).trim();

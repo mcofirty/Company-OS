@@ -33,6 +33,28 @@ export interface LlmProxyDeps {
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
+/**
+ * Grille appliquée à un modèle : identifiant exact, sinon sans suffixe (date, variante), sinon le
+ * modèle tarifé de la même famille, sinon le plus cher de la grille. Un appel n'est donc jamais
+ * « gratuit » pour les plafonds : un identifiant inconnu est compté au prix fort, jamais à zéro.
+ */
+export function pricingKey(pricing: Pricing, model: string): string {
+  if (pricing.models[model]) return model;
+  const bare = model
+    .replace(/\[[^\]]*\]$/, '')
+    .replace(/@.*$/, '')
+    .replace(/-\d{8}$/, '');
+  if (pricing.models[bare]) return bare;
+  const keys = Object.keys(pricing.models);
+  const dearest = (list: string[]): string =>
+    list.reduce((a, b) =>
+      pricing.models[a]!.outputPerMTok >= pricing.models[b]!.outputPerMTok ? a : b,
+    );
+  const family = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'].find((f) => bare.includes(f));
+  const same = family ? keys.filter((k) => k.includes(family)) : [];
+  return dearest(same.length ? same : keys);
+}
+
 const MAX_BODY = 40 * 1024 * 1024;
 const HOP = new Set([
   'host',
@@ -190,7 +212,13 @@ export function createLlmProxy(deps: LlmProxyDeps) {
         );
       }
       // Réserve avant l'appel (≈ 3 octets par token en entrée + sortie maximale).
-      const est = maxCallCostMicros(pricing, model, Math.ceil(body.length / 3), maxTokens) ?? 0;
+      const est =
+        maxCallCostMicros(
+          pricing,
+          pricingKey(pricing, model),
+          Math.ceil(body.length / 3),
+          maxTokens,
+        ) ?? 0;
       reserve = Math.min(est, Math.max(0, limits.maxCostMicros - ctx.run.costMicros));
       const r = await reserveBudget(db, {
         orgId: job.orgId,
@@ -283,7 +311,7 @@ export function createLlmProxy(deps: LlmProxyDeps) {
         cacheReadTokens: meter.cacheReadTokens,
         cacheWriteTokens: meter.cacheWriteTokens,
       };
-      const tokens = costMicros(pricing, meter.model, usage);
+      const tokens = costMicros(pricing, pricingKey(pricing, meter.model), usage);
       await recordLlmCall(db, {
         orgId: job.orgId,
         runId: job.runId,

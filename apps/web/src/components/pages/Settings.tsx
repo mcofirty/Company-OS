@@ -10,6 +10,7 @@ import { ConnectorsPanel } from '../cockpit/Connectors';
 import { ServerSettings } from './ServerSettings';
 import { CostsPanel } from './AgentOps';
 import { HqCustomize } from './HqCustomize';
+import { ClaudeAgentsSettings } from './ClaudeAgentsSettings';
 import { TelegramSettings } from './TelegramSettings';
 import { GmailSettings } from './GmailSettings';
 import { MetaChannelSettings } from './MetaChannelSettings';
@@ -39,6 +40,7 @@ export type SettingsSection =
   | 'whatsapp'
   | 'messenger'
   | 'gmail'
+  | 'agents'
   | 'budgets'
   | 'costs'
   | 'appearance'
@@ -73,6 +75,7 @@ export function SettingsPage({
           ['gmail', 'Gmail'],
         ] as [SettingsSection, string][])
       : []),
+    ...(live ? ([['agents', 'Claude Code']] as [SettingsSection, string][]) : []),
     ['budgets', 'Budgets'],
     ...(caps.viewCosts ? ([['costs', 'Coûts']] as [SettingsSection, string][]) : []),
     ['appearance', 'Apparence'],
@@ -114,6 +117,13 @@ export function SettingsPage({
         {current === 'notifications' && <NotificationsSettings toast={toast} />}
         {current === 'telegram' && <TelegramSettings world={world} toast={toast} />}
         {current === 'gmail' && <GmailSettings toast={toast} />}
+        {current === 'agents' && (
+          <ClaudeAgentsSettings
+            world={world}
+            canManage={caps.manageNotifications ?? false}
+            toast={toast}
+          />
+        )}
         {(current === 'whatsapp' || current === 'messenger') && (
           <MetaChannelSettings key={current} channel={current} world={world} toast={toast} />
         )}

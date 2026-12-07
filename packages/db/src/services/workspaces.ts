@@ -26,11 +26,16 @@ export interface WorkspaceProgress {
   label: string;
 }
 
-/** Enregistre les environnements configurés sur ce serveur (au démarrage du worker). */
+/**
+ * Enregistre les environnements configurés sur ce serveur (au démarrage du worker) et retire ceux
+ * qui ne le sont plus, s'ils sont libres (un environnement encore attribué reste visible, hors
+ * ligne, jusqu'à ce que l'administrateur le libère).
+ */
 export async function ensureWorkspaces(db: Db, slots: string[]): Promise<void> {
   for (const slot of slots) {
     await db.workspace.upsert({ where: { slot }, create: { slot }, update: {} });
   }
+  await db.workspace.deleteMany({ where: { slot: { notIn: slots }, agentId: null } });
 }
 
 export async function workspaceOfAgent(db: Db | Tx, agentId: string): Promise<string | null> {
@@ -582,9 +587,10 @@ export async function listWorkspaces(
  * Environnements attribués, hors ligne depuis plus d'une minute, pas encore signalés : renvoyés
  * une seule fois (alerte poussée sur la messagerie).
  */
-export async function workspacesNewlyOffline(db: Db, now = new Date()) {
+export async function workspacesNewlyOffline(db: Db, orgId: string, now = new Date()) {
   const rows = await db.workspace.findMany({
     where: {
+      orgId,
       agentId: { not: null },
       offlineAlertedAt: null,
       lastSeenAt: { lt: new Date(now.getTime() - 3 * WORKSPACE_OFFLINE_MS) },

@@ -11,3 +11,5 @@ export * from './messaging';
 export * from './messaging-extras';
 export * from './meta';
 export * from './admin-actions';
+export * from './claude-team';
+export * from './workspace-format';

@@ -4,6 +4,7 @@ import {
   appendTelegramMessage,
   briefingData,
   briefingsDue,
+  budgetAlertsToPush,
   budgetSummary,
   cancelTask,
   channelOfChat,
@@ -17,6 +18,7 @@ import {
   getChatState,
   getPendingMission,
   lastTelegramTask,
+  listWorkspaces,
   markTelegramReplied,
   messagingAgents,
   missionsInProgress,
@@ -29,11 +31,14 @@ import {
   setSystemPaused,
   setThreadProgress,
   taskDocuments,
+  taskFiles,
   taskForChat,
   telegramRepliesDue,
   telegramStatus,
   updateChatState,
   validateGrants,
+  workspaceOfAgent,
+  workspacesNewlyOffline,
   type Db,
   type MessagingChannel,
 } from '@company-os/db';
@@ -44,6 +49,7 @@ import {
   type AdminAction,
   type ResolvedAdminAction,
 } from './admin-actions';
+import { workspaceStatusText } from './workspace-format';
 import {
   eurFromMicros,
   formatMissionLaunch,
@@ -207,6 +213,7 @@ export const MESSAGING_HELP = [
   '',
   '/agents — choisir l’agent qui te répond',
   '/missions — missions en cours (avec bouton Arrêter)',
+  '/equipe — agents Claude Code : état, activité, coûts, mise en place',
   '/budget — dépenses du mois',
   '/statut — état de l’entreprise',
   '/briefing 8 — briefing chaque matin à 8 h (/briefing off pour l’arrêter)',
@@ -231,6 +238,8 @@ const PREVIEW_LABELS: Record<string, string> = {
   content: '📄 Contenu',
   text: '📄 Texte',
   url: '🔗 Lien',
+  commande: '⌨️ Commande',
+  environnement: '🖥 Environnement',
 };
 
 export const scheduleLabel = (s: {
@@ -361,6 +370,7 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       const s = await saveSchedule(db, {
         orgId: ctx.orgId,
         actorId: ctx.adminId,
+        notifyChatId: ctx.chatId,
         req: {
           agentId: m.agentId,
           title: m.title,
@@ -493,32 +503,7 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       });
     }
     // Actions d'administration : cibles résolues et affichées, exécution après « ✅ Exécuter ».
-    for (const action of answer.admin ?? []) {
-      try {
-        const resolved = await resolveAdminAction(db, {
-          orgId: ctx.orgId,
-          selfAgentId: agentId,
-          action,
-        });
-        const id = await proposeTelegramMission(db, {
-          orgId: ctx.orgId,
-          chatId: ctx.chatId,
-          agentId,
-          title: resolved.title.slice(0, 120),
-          instructions: resolved.lines.join('\n') || resolved.title,
-          kind: 'admin',
-          adminAction: resolved as unknown as Record<string, unknown>,
-        });
-        await t.send(ctx.chatId, adminProposalText(resolved), [
-          [
-            { text: '✅ Exécuter', data: `ms:${id}:a` },
-            { text: '✖ Annuler', data: `ms:${id}:r` },
-          ],
-        ]);
-      } catch (e) {
-        await t.send(ctx.chatId, `⚠️ Action impossible : ${errText(e)}`);
-      }
-    }
+    for (const action of answer.admin ?? []) await proposeAdmin(ctx, t, agentId, action);
     if (answer.schedule) {
       const s = answer.schedule;
       await propose(ctx, t, {
@@ -530,7 +515,8 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
         estimate: null,
         followUpOf: null,
         kind: 'schedule',
-        scheduleSpec: { ...s, maxCostUsd: 1 },
+        // Agent Claude Code : exécutions plus longues, plafond par exécution plus large.
+        scheduleSpec: { ...s, maxCostUsd: (await workspaceOfAgent(db, agentId)) ? 3 : 1 },
       });
     }
     return true;
@@ -690,6 +676,63 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
     );
   };
 
+  /** Action d'administration résolue et proposée : rien n'est fait avant « ✅ Exécuter ». */
+  const proposeAdmin = async (
+    ctx: ChannelContext,
+    t: MessagingTransport,
+    agentId: string | null,
+    action: AdminAction,
+  ): Promise<void> => {
+    try {
+      const resolved = await resolveAdminAction(db, {
+        orgId: ctx.orgId,
+        selfAgentId: agentId,
+        action,
+      });
+      const id = await proposeTelegramMission(db, {
+        orgId: ctx.orgId,
+        chatId: ctx.chatId,
+        // Action d'administration : indépendante de l'agent qui répond (aucun au tout début).
+        agentId: agentId ?? '',
+        title: resolved.title.slice(0, 120),
+        instructions: resolved.lines.join('\n') || resolved.title,
+        kind: 'admin',
+        adminAction: resolved as unknown as Record<string, unknown>,
+      });
+      await t.send(ctx.chatId, adminProposalText(resolved), [
+        [
+          { text: '✅ Exécuter', data: `ms:${id}:a` },
+          { text: '✖ Annuler', data: `ms:${id}:r` },
+        ],
+      ]);
+    } catch (e) {
+      await t.send(ctx.chatId, `⚠️ Action impossible : ${errText(e)}`);
+    }
+  };
+
+  /** /equipe : état des agents Claude Code, et bouton de mise en place tant qu'aucun n'existe. */
+  const sendTeam = async (ctx: ChannelContext, t: MessagingTransport): Promise<void> => {
+    const views = await listWorkspaces(db, ctx.orgId, now());
+    const free = views.filter((v) => !v.agent).length;
+    const bound = views.length - free;
+    const text = workspaceStatusText(views, now());
+    if (views.length === 0) {
+      await t.send(ctx.chatId, text);
+      return;
+    }
+    await t.send(
+      ctx.chatId,
+      bound === 0
+        ? `${text}\n\nAucun agent Claude Code pour l’instant. Je peux mettre en place une équipe complète : un chef d’orchestre et ${Math.min(4, free)} spécialiste(s) (développement, recherche, rédaction, automatisation).`
+        : text,
+      bound === 0
+        ? [[{ text: '🚀 Mettre en place l’équipe', data: 'ct:setup' }]]
+        : free > 0
+          ? [[{ text: '➕ Compléter l’équipe', data: 'ct:setup' }]]
+          : undefined,
+    );
+  };
+
   const sendBriefing = async (ctx: ChannelContext, t: MessagingTransport): Promise<void> => {
     const b = await briefingData(db, ctx.orgId, now());
     const mail = cfg.mailDigest ? await cfg.mailDigest(ctx.orgId).catch(() => null) : null;
@@ -822,6 +865,12 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       }
       case '/missions':
         await sendMissions(ctx, t);
+        return true;
+      case '/equipe':
+      case '/équipe':
+      case '/team':
+      case '/infra':
+        await sendTeam(ctx, t);
         return true;
       case '/budget':
         await t.send(ctx.chatId, await budgetSummary(db, ctx.orgId));
@@ -1020,6 +1069,11 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
           if (b.messageId && t.edit)
             await mark(r.changed ? label : `Déjà traité (${r.approval.status})`);
           else await t.send(ctx.chatId, r.changed ? label : `Déjà traité (${r.approval.status})`);
+          return;
+        }
+        case 'ct': {
+          await ack('🤖 Équipe Claude Code');
+          await proposeAdmin(ctx, t, await currentAgent(ctx), { type: 'setup_claude_team' });
           return;
         }
         case 'gm': {
@@ -1367,6 +1421,25 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
           await t.send(r.chatId, `📄 ${d.title}\n\n${d.content.slice(0, 6000)}`);
         }
       }
+      // Fichiers remis par un agent Claude Code (livrables de son environnement).
+      const files = await taskFiles(db, ctx.orgId, r.taskId);
+      for (const f of files) {
+        if (t.sendFile) {
+          await t
+            .sendFile(
+              r.chatId,
+              { name: f.name, mime: f.mime, bytes: Buffer.from(f.bytes) },
+              `📎 ${f.name}`,
+            )
+            .catch(() => undefined);
+        }
+      }
+      if (files.length > 0 && !t.sendFile) {
+        await t.send(
+          r.chatId,
+          `📎 ${files.length} fichier(s) livré(s) : ${files.map((f) => f.name).join(', ')} — à télécharger depuis le QG.`,
+        );
+      }
       await appendTelegramMessage(db, {
         orgId: ctx.orgId,
         chatId: r.chatId,
@@ -1388,7 +1461,9 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       const what =
         a.kind === 'agent_hire'
           ? `Recrutement : ${String(preview['name'] ?? '')} · ${String(preview['title'] ?? '')}`
-          : `${a.toolId ?? ''} · ${a.action ?? ''}`;
+          : a.toolId === 'workspace'
+            ? '💻 Action sensible dans son environnement de travail'
+            : `${a.toolId ?? ''} · ${a.action ?? ''}`;
       const details = Object.entries(preview ?? {})
         .filter(([k]) => !['tool', 'action', 'mode'].includes(k))
         .map(([k, v]) => `${PREVIEW_LABELS[k] ?? k} : ${String(v)}`)
@@ -1404,7 +1479,21 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
         ],
       );
     }
-    // 4. Briefing du matin.
+    // 4. Alertes : environnement d'agent hors ligne, seuils de budget (une fois chacune).
+    for (const w of await workspacesNewlyOffline(db, ctx.orgId, now())) {
+      const agent = await db.agent.findUnique({ where: { id: w.agentId }, select: { name: true } });
+      await t.send(
+        ctx.chatId,
+        `🔴 L’environnement de ${agent?.name ?? 'un agent'} (${w.slot}) ne répond plus. Le serveur le relance automatiquement ; sa mission en cours reprendra là où elle s’était arrêtée. /equipe pour suivre.`,
+      );
+    }
+    for (const a of await budgetAlertsToPush(db, ctx.orgId, ctx.chatId, now())) {
+      await t.send(
+        ctx.chatId,
+        `${a.level === 'critical' ? '⛔' : '⚠️'} ${a.text} /budget pour le détail.`,
+      );
+    }
+    // 5. Briefing du matin.
     for (const b of await briefingsDue(db, ctx.orgId, [ctx.chatId], now())) {
       await updateChatState(db, ctx.orgId, b.chatId, { lastBriefingOn: b.day });
       await sendBriefing(ctx, t);

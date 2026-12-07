@@ -4,7 +4,8 @@
 #   bash infra/deploy/agents.sh ensure quick  # ne fait rien si tout est déjà en place
 #   bash infra/deploy/agents.sh status
 #   bash infra/deploy/agents.sh stop
-# Nombre d'environnements : AGENT_WORKSPACES dans .env.production (4 par défaut, 0 à 6).
+# Nombre d'environnements : AGENT_WORKSPACES dans .env.production (0 à 6). Non précisé : choisi
+# selon la mémoire du serveur (8 Go ou plus : 4 ; 4 Go : 2 ; moins : 1).
 # Un échec ici n'arrête jamais le reste du serveur : le QG fonctionne sans les agents Claude Code.
 set -uo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,7 +22,19 @@ STAMP="$STATUS_DIR/runner.stamp"
 mkdir -p "$STATUS_DIR"
 
 COUNT="$(envget AGENT_WORKSPACES)"
-case "$COUNT" in 0 | 1 | 2 | 3 | 4 | 5 | 6) ;; *) COUNT=4 ;; esac
+case "$COUNT" in
+  0 | 1 | 2 | 3 | 4 | 5 | 6) ;;
+  *)
+    # Non précisé : selon la mémoire du serveur (un agent au travail peut occuper 1 Go ou plus).
+    # Le choix est écrit dans .env.production : le worker n'ouvre que ces environnements-là.
+    MEM_MB="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+    if [ "${MEM_MB:-0}" -ge 7000 ]; then COUNT=4; elif [ "${MEM_MB:-0}" -ge 3500 ]; then COUNT=2; else COUNT=1; fi
+    sed -i '/^AGENT_WORKSPACES=/d' "$ENV_FILE"
+    echo "AGENT_WORKSPACES=$COUNT" >>"$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    echo "==> Agents Claude Code : $COUNT environnement(s) pour ${MEM_MB} Mo de mémoire (AGENT_WORKSPACES)"
+    ;;
+esac
 WANTED=()
 EXTRA=()
 for i in 1 2 3 4 5 6; do

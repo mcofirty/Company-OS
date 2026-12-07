@@ -6,7 +6,9 @@ Claude stockée uniquement sur ce serveur. Durée : environ 30 à 45 minutes la 
 > Kit testé : pile complète (Caddy HTTPS, API, worker, Temporal, PostgreSQL, cockpit), connexion
 > par jeton dans le navigateur, temps réel, bascule LIVE, sauvegarde et restauration. Non testé
 > ici : la commande Hostinger elle-même et l'obtention d'un vrai certificat Let's Encrypt (qui
-> exige un serveur joignable depuis Internet).
+> exige un serveur joignable depuis Internet). Agents Claude Code (§9) : testés ici avec le vrai
+> SDK contre une fausse API et dans un conteneur durci ; la construction de l'image sur le serveur
+> et une vraie mission avec la clé Claude ne peuvent être prouvées que sur le VPS.
 
 ## 1. Commander le serveur
 
@@ -176,3 +178,45 @@ $C up -d --wait
 - Si le jeton ou la clé fuit : changez-les dans `.env.production`, lancez `update.sh`, et
   révoquez l'ancienne clé dans la console Anthropic.
 - Pour plusieurs utilisateurs avec comptes individuels : OIDC, voir `docs/RUNBOOKS.md` §2.
+
+## 9. Agents Claude Code (équipe autonome)
+
+Chaque agent Claude Code travaille dans **son propre conteneur** sur le serveur : terminal, fichiers,
+mémoire et sessions conservés sur un volume, même après un redémarrage. Tout s'installe tout seul
+lors d'une mise à jour (`update.sh`) : jetons, image, conteneurs. Rien à configurer.
+
+- **Mettre en place l'équipe** : dans Telegram, envoyer `/equipe`, puis appuyer sur
+  « 🚀 Mettre en place l'équipe » et « ✅ Exécuter ». Même chose dans le QG : Réglages › Agents
+  Claude Code. Un chef d'orchestre (Maestro) et quatre spécialistes sont créés.
+- **Donner du travail** : écrire à Maestro (`@Maestro …`). Il découpe la demande, la distribue,
+  attend les résultats et rend une synthèse. Chaque mission est proposée avec son estimation et
+  n'est lancée qu'après validation.
+- **Suivre** : `/equipe` (état, activité, coûts sur 30 jours), `/missions`, `/budget`.
+- **Sécurité** : les conteneurs n'ont ni clé API, ni accès à la base, ni accès direct à Internet.
+  Les appels au modèle passent par le worker (mesurés et plafonnés) ; les sorties Internet passent
+  par une liste blanche ; publier, déployer, pousser du code ou envoyer des données demande
+  toujours une validation.
+
+Réglages (facultatifs) dans `.env.production` : `AGENT_WORKSPACES` (0 à 6), `AGENT_MEMORY`,
+`AGENT_CPUS`, `WORKSPACE_MAX_MINUTES`, `WORKSPACE_MAX_COST_USD`, `WORKSPACE_ALLOWED_HOSTS`. Après
+modification : `bash infra/deploy/update.sh`.
+
+Nombre d'agents : choisi automatiquement selon la mémoire du serveur (8 Go ou plus : 4 agents ;
+4 Go : 2 ; moins : 1), car un agent au travail peut occuper 1 Go ou plus. Pour forcer un nombre,
+ajouter `AGENT_WORKSPACES=4` dans `.env.production` puis relancer `update.sh`.
+
+```bash
+bash infra/deploy/agents.sh status   # état des environnements
+bash infra/deploy/agents.sh stop     # tout arrêter (les fichiers restent)
+bash infra/deploy/agents.sh ensure   # tout remettre en marche
+```
+
+Les environnements sont sauvegardés chaque nuit avec la base (`backups/agent-ws-N-….tar.gz`, 7 jours,
+sans les dépendances réinstallables). Restaurer un environnement :
+
+```bash
+cd /opt/company-os
+C="docker compose -f infra/docker-compose.prod.yml -f infra/docker-compose.vps.yml --env-file .env.production --profile agents"
+$C exec -T ws-1 tar -xzf - -C /data < backups/agent-ws-1-LE_FICHIER.tar.gz
+$C restart ws-1
+```

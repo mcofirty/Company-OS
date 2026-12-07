@@ -399,13 +399,14 @@ export async function recentRunCosts(
 
 /** Éléments du routage d'une mission (niveau de modèle prévu au lancement). */
 export async function missionRoutingInputs(db: Db, orgId: string, agentId: string) {
-  const [agent, grants, budget] = await Promise.all([
+  const [agent, grants, budget, workspace] = await Promise.all([
     db.agent.findFirst({
       where: { id: agentId, orgId },
       select: { role: true, activeVersion: true },
     }),
     db.agentToolGrant.findMany({ where: { agentId }, select: { toolId: true, actions: true } }),
     db.budget.findFirst({ where: { orgId, scopeType: 'agent', scopeId: agentId } }),
+    db.workspace.findUnique({ where: { agentId }, select: { slot: true } }),
   ]);
   const version = agent
     ? await db.agentVersion.findUnique({
@@ -420,6 +421,8 @@ export async function missionRoutingInputs(db: Db, orgId: string, agentId: strin
     auto: policy.auto === true,
     fixedModel: policy.model ?? null,
     toolCount: grants.length,
+    /** Agent Claude Code : ses missions s'exécutent dans son environnement de travail. */
+    workspace: workspace !== null,
     webSearch: grants.some((g) => g.toolId === 'web' && g.actions.includes('search')),
     budgetLeft:
       budget && budget.limitMicros > 0

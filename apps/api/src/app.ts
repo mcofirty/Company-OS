@@ -22,6 +22,7 @@ import { registerNotifications } from './routes/notifications';
 import { registerTelegram } from './routes/telegram';
 import { registerMail } from './routes/mail';
 import { registerChannels } from './routes/channels';
+import { registerWorkspaces } from './routes/workspaces';
 import {
   createTelegramBridge,
   gmailClient,
@@ -232,6 +233,7 @@ export async function buildApp(opts: AppOptions): Promise<{
     opts.connectors ?? { secretKey: null, allowPrivateNetwork: false },
     opts.metaFetch,
   );
+  registerWorkspaces(app, db);
   // Canal Telegram : un cycle à la fois, toutes les 3 s.
   let telegramBusy = false;
   const telegramTimer = opts.telegramPolling

@@ -143,6 +143,8 @@ services:
       # Agents Claude Code : jetons des environnements (créés par infra/deploy/agents.sh).
       # Un jeton vide est ignoré ; sans jeton, la passerelle des environnements ne démarre pas.
       WORKSPACE_TOKENS: ws-1:${WS_TOKEN_1:-},ws-2:${WS_TOKEN_2:-},ws-3:${WS_TOKEN_3:-},ws-4:${WS_TOKEN_4:-},ws-5:${WS_TOKEN_5:-},ws-6:${WS_TOKEN_6:-}
+      # Nombre d'environnements démarrés (fixé par agents.sh selon la mémoire du serveur).
+      WORKSPACE_COUNT: ${AGENT_WORKSPACES:-}
       WORKSPACE_ALLOWED_HOSTS: ${WORKSPACE_ALLOWED_HOSTS:-}
       WORKSPACE_EGRESS: ${WORKSPACE_EGRESS:-allowlist}
       WORKSPACE_MAX_MINUTES: ${WORKSPACE_MAX_MINUTES:-}

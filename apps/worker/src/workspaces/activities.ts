@@ -112,8 +112,11 @@ export function createWorkspaceActivities(deps: {
       const limits: WorkspaceLimits = {
         maxTurns: defaults.maxTurns,
         maxDurationMs: defaults.maxDurationMs,
-        // Plafond fixé pour cette mission (estimation + marge) sinon plafond par défaut.
-        maxCostMicros: ctx.task.costCapMicros ?? defaults.maxCostMicros,
+        // Plafond fixé pour cette mission (estimation + marge), sans jamais dépasser celui du serveur.
+        maxCostMicros: Math.min(
+          ctx.task.costCapMicros ?? defaults.maxCostMicros,
+          defaults.maxCostMicros,
+        ),
       };
       const job = await enqueueWorkspaceJob(db, {
         orgId: ctx.org.id,

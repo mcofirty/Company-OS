@@ -5270,3 +5270,15 @@ kbd {
   border-color: var(--outline);
   background: color-mix(in srgb, var(--surface) 90%, transparent);
 }
+
+/* Réglages › Claude Code : choix de l'agent et bouton sur une seule ligne. */
+.claude-pick {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.settings-card .claude-pick select {
+  width: auto;
+  min-width: 130px;
+}

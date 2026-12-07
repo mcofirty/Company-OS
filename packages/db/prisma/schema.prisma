@@ -604,6 +604,8 @@ model Schedule {
   lastTaskId    String?   @map("last_task_id") @db.Uuid
   runCount      Int       @default(0) @map("run_count")
   createdBy     String    @map("created_by")
+  /// Conversation de messagerie qui reçoit chaque compte rendu (planification créée depuis elle).
+  notifyChatId  String?   @map("notify_chat_id")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
 
