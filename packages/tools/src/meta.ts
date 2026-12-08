@@ -20,6 +20,7 @@ import {
   type MessagingCoreConfig,
   type MessagingTransport,
 } from './messaging';
+import { MAX_ITEM_BYTES } from './media-intake';
 import { chunkText } from './telegram';
 
 /**
@@ -80,6 +81,13 @@ async function graph(
 }
 
 const short = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** Fichier annoncé trop lourd : refusé avant d'être chargé en mémoire. */
+const refuseTooBig = (res: Response): void => {
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_ITEM_BYTES) {
+    throw new Error('file is too big');
+  }
+};
 
 export function whatsappTransport(
   doFetch: typeof fetch,
@@ -160,6 +168,7 @@ export function whatsappTransport(
         headers: { authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error(`téléchargement ${res.status}`);
+      refuseTooBig(res);
       return {
         bytes: Buffer.from(await res.arrayBuffer()),
         mime: String(info['mime_type'] ?? 'application/octet-stream').split(';')[0]!,
@@ -222,6 +231,7 @@ export function messengerTransport(doFetch: typeof fetch, token: string): Messag
       if (!url.startsWith('https://')) throw new Error('pièce jointe invalide');
       const res = await doFetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
       if (!res.ok) throw new Error(`téléchargement ${res.status}`);
+      refuseTooBig(res);
       return {
         bytes: Buffer.from(await res.arrayBuffer()),
         mime: (res.headers.get('content-type') ?? 'application/octet-stream').split(';')[0]!,
@@ -274,12 +284,26 @@ export function parseMetaPayload(channel: MetaChannel, payload: unknown): MetaEv
               kind: 'button',
               data: String((m['button'] as { payload?: string })?.payload ?? ''),
             };
-          } else if (type === 'image' || type === 'document') {
+          } else if (
+            type === 'image' ||
+            type === 'document' ||
+            type === 'video' ||
+            type === 'sticker'
+          ) {
             const x = media(type);
             inbound = {
               kind: 'media',
               mediaRef: x.id,
-              mime: x.mime_type ?? (type === 'image' ? 'image/jpeg' : 'application/octet-stream'),
+              mime:
+                x.mime_type ??
+                (type === 'image'
+                  ? 'image/jpeg'
+                  : type === 'video'
+                    ? 'video/mp4'
+                    : type === 'sticker'
+                      ? 'image/webp'
+                      : 'application/octet-stream'),
+              hint: type === 'image' ? 'photo' : type,
               ...(x.caption ? { caption: x.caption } : {}),
               ...(x.filename ? { fileName: x.filename } : {}),
             };
@@ -320,13 +344,17 @@ export function parseMetaPayload(channel: MetaChannel, payload: unknown): MetaEv
               inbound = {
                 kind: 'media',
                 mediaRef: url,
+                // Type annoncé seulement : le contenu réel est vérifié à la lecture.
                 mime:
                   a.type === 'image'
                     ? 'image/jpeg'
                     : a.type === 'audio'
                       ? 'audio/mp4'
-                      : 'application/pdf',
+                      : a.type === 'video'
+                        ? 'video/mp4'
+                        : 'application/octet-stream',
                 ...(a.type === 'audio' ? { voice: true } : {}),
+                ...(a.type === 'video' ? { hint: 'video' as const } : {}),
               };
           } else if (msg.text) inbound = { kind: 'text', text: msg.text };
         }

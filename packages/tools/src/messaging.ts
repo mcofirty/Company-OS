@@ -50,6 +50,7 @@ import {
   type ResolvedAdminAction,
 } from './admin-actions';
 import { workspaceStatusText } from './workspace-format';
+import { composeMediaMessage, intakeMedia, MAX_ITEM_BYTES, type MediaIntake } from './media-intake';
 import {
   eurFromMicros,
   formatMissionLaunch,
@@ -103,16 +104,38 @@ export interface ChannelContext {
   label: string;
 }
 
+/** Nature annoncée par le canal (le contenu réel est vérifié à la lecture). */
+export type MediaHint =
+  'photo' | 'voice' | 'audio' | 'video' | 'video_note' | 'animation' | 'sticker' | 'document';
+
+export interface InboundMedia {
+  mediaRef: string;
+  mime: string;
+  fileName?: string;
+  hint?: MediaHint;
+  /** Taille annoncée (octets) et durée (secondes), si le canal les donne. */
+  size?: number;
+  duration?: number;
+  /** Miniature fournie par le canal (aperçu d'une vidéo ou d'un fichier trop lourd). */
+  thumbRef?: string;
+  emoji?: string;
+}
+
 export type Inbound =
-  | { kind: 'text'; text: string }
   | {
-      kind: 'media';
-      mediaRef: string;
-      mime: string;
-      fileName?: string;
-      caption?: string;
-      voice?: boolean;
+      kind: 'text';
+      text: string;
+      /** Message auquel le dirigeant répond (cité à l'agent, jamais interprété comme commande). */
+      context?: string;
     }
+  | ({
+      kind: 'media';
+      caption?: string;
+      /** Message vocal : traité comme une demande dictée. */
+      voice?: boolean;
+      /** Autres pièces du même envoi (album). */
+      more?: InboundMedia[];
+    } & InboundMedia)
   | {
       kind: 'button';
       data: string;
@@ -123,9 +146,11 @@ export type Inbound =
 
 export interface ChatAttachment {
   mime: string;
-  /** Contenu en base64. */
+  /** Contenu en base64 (image, PDF) ; texte brut quand `text` est vrai. */
   data: string;
   name?: string;
+  /** Texte extrait d'un document, transmis tel quel au modèle. */
+  text?: true;
 }
 
 /**
@@ -176,8 +201,23 @@ export type ApprovalSignal = (
   decision: 'approved' | 'rejected',
 ) => Promise<void>;
 
-/** Transcription d'un message vocal (null si non configurée). */
-export type Transcriber = (audio: { bytes: Buffer; mime: string }) => Promise<string>;
+/**
+ * Transcription d'un enregistrement (null si non configurée). `kind` : message vocal dicté par
+ * le dirigeant (en français) ou fichier audio / bande-son d'une vidéo (langue détectée).
+ */
+export type Transcriber = (audio: {
+  bytes: Buffer;
+  mime: string;
+  name?: string;
+  kind?: 'voice' | 'file';
+}) => Promise<string>;
+
+/** Module média facultatif (isolé du reste) : images d'une vidéo, conversion d'image. */
+export interface MediaService {
+  frames?(video: { bytes: Buffer; mime: string }): Promise<{ frames: Buffer[] }>;
+  /** Convertit une image (HEIC, TIFF, trop lourde…) en JPEG lisible par le modèle. */
+  image?(image: { bytes: Buffer; mime: string }): Promise<Buffer>;
+}
 
 /** Conversation directe avec Claude (assistant généraliste, hors agents de l'entreprise). */
 export type ClaudeChat = (input: {
@@ -199,6 +239,7 @@ export interface MessagingCoreConfig {
   claude?: ClaudeChat;
   signalApproval?: ApprovalSignal;
   transcribe?: Transcriber | null;
+  media?: MediaService | null;
   /** Emails non lus pour le briefing (null si Gmail non relié). */
   mailDigest?: (orgId: string) => Promise<string | null>;
   now?: () => Date;
@@ -207,7 +248,7 @@ export interface MessagingCoreConfig {
 export const MESSAGING_HELP = [
   'Écris simplement ta demande : ton agent te répond tout de suite. Pour un vrai travail, il te propose une mission que tu lances (ou non) d’un appui.',
   '',
-  '📎 Tu peux aussi envoyer une photo, un PDF ou un message vocal.',
+  '📎 Tu peux aussi envoyer des photos, des documents (PDF, Word, Excel, PowerPoint…), un message vocal, un enregistrement audio ou une vidéo. Réponds à un fichier déjà envoyé pour poser une autre question dessus.',
   '👤 « @Nom ta demande » parle à un autre agent.',
   '✳️ /claude — conversation directe avec Claude (comme sur claude.ai) · /fin pour revenir à ton agent · /modele opus|sonnet|haiku',
   '',
@@ -224,8 +265,8 @@ export const MESSAGING_HELP = [
 
 /** Au-delà, un message lance une nouvelle mission plutôt qu'une suite. */
 const THREAD_WINDOW_MS = 2 * 3600_000;
-const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+/** Pièces lues par envoi (album) : au-delà, les suivantes sont signalées comme non lues. */
+const MAX_MEDIA_ITEMS = 10;
 const WEEKDAYS = ['', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
 
 /** Libellés des champs affichés dans une demande de validation. */
@@ -1218,13 +1259,16 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
     t: MessagingTransport,
     m: Extract<Inbound, { kind: 'media' }>,
   ): Promise<void> => {
-    if (!t.fetchMedia) return;
+    const fetchMedia = t.fetchMedia?.bind(t);
+    if (!fetchMedia) return;
+    const claudeMode = (await getChatState(db, ctx.orgId, ctx.chatId)).mode === 'claude';
     const agentId = await currentAgent(ctx);
-    if (!agentId) {
+    if (!agentId && !claudeMode) {
       await t.send(ctx.chatId, 'Choisis d’abord un agent : /agents');
       return;
     }
-    if (m.voice) {
+    // Message vocal seul : une demande dictée, traitée comme si elle avait été écrite.
+    if ((m.voice || m.hint === 'voice') && !m.caption?.trim() && !m.more?.length) {
       if (!cfg.transcribe) {
         await t.send(
           ctx.chatId,
@@ -1234,9 +1278,10 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       }
       let text = '';
       try {
-        const audio = await t.fetchMedia(m.mediaRef);
-        if (audio.bytes.length > MAX_MEDIA_BYTES) throw new Error('trop long');
-        text = (await cfg.transcribe(audio)).trim();
+        if (m.size && m.size > MAX_ITEM_BYTES) throw new Error('trop long');
+        const audio = await fetchMedia(m.mediaRef);
+        if (audio.bytes.length > MAX_ITEM_BYTES) throw new Error('trop long');
+        text = (await cfg.transcribe({ ...audio, kind: 'voice' })).trim();
       } catch (err) {
         cfg.log('messagerie : transcription impossible', { err: String(err).slice(0, 120) });
       }
@@ -1251,38 +1296,63 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       await handle(ctx, t, { kind: 'text', text });
       return;
     }
-    const mime = m.mime.toLowerCase();
-    if (!IMAGE_MIMES.includes(mime) && mime !== 'application/pdf') {
-      await t.send(ctx.chatId, '📎 Je sais lire les photos et les PDF (pas ce type de fichier).');
-      return;
-    }
-    if (!cfg.chat) {
+    if (!claudeMode && !cfg.chat) {
       await t.send(ctx.chatId, '📎 Lecture des fichiers indisponible pour le moment.');
       return;
     }
-    let file: { bytes: Buffer; mime: string };
+    const first: InboundMedia = {
+      mediaRef: m.mediaRef,
+      mime: m.mime,
+      ...(m.fileName ? { fileName: m.fileName } : {}),
+      ...(m.hint ? { hint: m.hint } : m.voice ? { hint: 'voice' as const } : {}),
+      ...(m.size ? { size: m.size } : {}),
+      ...(m.duration ? { duration: m.duration } : {}),
+      ...(m.thumbRef ? { thumbRef: m.thumbRef } : {}),
+      ...(m.emoji ? { emoji: m.emoji } : {}),
+    };
+    const all: InboundMedia[] = [first, ...(m.more ?? [])];
+    const typing = (): Promise<void> =>
+      t.typing?.(ctx.chatId).catch(() => undefined) ?? Promise.resolve();
+    void typing();
+    const keepTyping = setInterval(() => void typing(), 4500);
+    let intake: MediaIntake;
     try {
-      file = await t.fetchMedia(m.mediaRef);
-    } catch (err) {
-      cfg.log('messagerie : pièce jointe illisible', { err: String(err).slice(0, 120) });
-      await t.send(ctx.chatId, '📎 Impossible de récupérer ce fichier, réessaie.');
+      intake = await intakeMedia(all.slice(0, MAX_MEDIA_ITEMS), {
+        fetch: fetchMedia,
+        transcribe: cfg.transcribe ?? null,
+        media: cfg.media ?? null,
+        log: cfg.log,
+        notify: async (kind) => {
+          await t.send(
+            ctx.chatId,
+            kind === 'video'
+              ? '🎬 Je regarde la vidéo, un instant…'
+              : '🎧 J’écoute l’enregistrement, un instant…',
+          );
+        },
+      });
+    } finally {
+      clearInterval(keepTyping);
+    }
+    if (all.length > MAX_MEDIA_ITEMS) {
+      intake.problems.push(
+        `Seules les ${MAX_MEDIA_ITEMS} premières pièces de l’envoi ont été lues (${all.length - MAX_MEDIA_ITEMS} en trop).`,
+      );
+    }
+    if (intake.labels.length === 0) {
+      // Rien de lisible : réponse directe, sans appel au modèle.
+      await t.send(
+        ctx.chatId,
+        `📎 ${intake.problems.join('\n') || 'Je n’ai rien pu lire dans cet envoi.'}`,
+      );
       return;
     }
-    if (file.bytes.length > MAX_MEDIA_BYTES) {
-      await t.send(ctx.chatId, '📎 Fichier trop lourd (10 Mo maximum).');
+    const msg = composeMediaMessage(intake, m.caption);
+    if (claudeMode) {
+      await claudeTurn(ctx, t, msg.text, msg.historyText, msg.attachments);
       return;
     }
-    const kindLabel =
-      mime === 'application/pdf' ? `PDF${m.fileName ? ` « ${m.fileName} »` : ''}` : 'photo';
-    const caption = m.caption?.trim() || 'Que contient ce fichier ? Résume l’essentiel.';
-    const files = [
-      { mime, data: file.bytes.toString('base64'), ...(m.fileName ? { name: m.fileName } : {}) },
-    ];
-    if ((await getChatState(db, ctx.orgId, ctx.chatId)).mode === 'claude') {
-      await claudeTurn(ctx, t, caption, `[📎 ${kindLabel}] ${caption}`, files);
-      return;
-    }
-    const ok = await chatWithAgent(ctx, t, agentId, caption, `[📎 ${kindLabel}] ${caption}`, files);
+    const ok = await chatWithAgent(ctx, t, agentId!, msg.text, msg.historyText, msg.attachments);
     if (!ok) await t.send(ctx.chatId, '⚠️ Je n’ai pas pu lire ce fichier pour le moment.');
   };
 
@@ -1309,8 +1379,9 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       }
     }
     if (await awaited(ctx, t, text)) return;
+    const said = inbound.context ? `${inbound.context}\n${text}` : text;
     if ((await getChatState(db, ctx.orgId, ctx.chatId)).mode === 'claude') {
-      await claudeTurn(ctx, t, text, text);
+      await claudeTurn(ctx, t, text, said);
       return;
     }
     const agentId = await currentAgent(ctx);
@@ -1318,7 +1389,7 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       await t.send(ctx.chatId, 'Choisis d’abord l’agent qui te répond : /agents');
       return;
     }
-    if (await chatWithAgent(ctx, t, agentId, text, text)) return;
+    if (await chatWithAgent(ctx, t, agentId, text, said)) return;
     await fallbackProposal(ctx, t, agentId, text);
   }
 

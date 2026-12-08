@@ -29,6 +29,19 @@ export function createMailDigest(
   };
 }
 
+/** Extension attendue par le service de transcription, d'après le type du fichier. */
+export const sttExtension = (mime: string): string => {
+  const m = mime.toLowerCase();
+  if (m.includes('ogg') || m.includes('opus')) return 'ogg';
+  if (m.includes('webm') || m.includes('matroska')) return 'webm';
+  if (m.includes('wav')) return 'wav';
+  if (m.includes('flac')) return 'flac';
+  if (m.startsWith('video/')) return 'mp4';
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3';
+  return 'ogg';
+};
+
 /**
  * Transcription (STT_API_KEY + STT_API_URL, modèle STT_MODEL) : toute API compatible
  * « /audio/transcriptions » (Groq, OpenAI…). Sans clé : null (les vocaux sont refusés poliment).
@@ -41,23 +54,18 @@ export function transcriberFromEnv(
   if (!key) return null;
   const url = env['STT_API_URL'] || 'https://api.groq.com/openai/v1/audio/transcriptions';
   const model = env['STT_MODEL'] || 'whisper-large-v3-turbo';
-  return async ({ bytes, mime }) => {
-    const ext = mime.includes('ogg')
-      ? 'ogg'
-      : mime.includes('mp4') || mime.includes('m4a')
-        ? 'm4a'
-        : mime.includes('mpeg')
-          ? 'mp3'
-          : 'ogg';
+  return async ({ bytes, mime, kind }) => {
+    const ext = sttExtension(mime);
     const form = new FormData();
-    form.append('file', new Blob([new Uint8Array(bytes)], { type: mime }), `vocal.${ext}`);
+    form.append('file', new Blob([new Uint8Array(bytes)], { type: mime }), `audio.${ext}`);
     form.append('model', model);
-    form.append('language', 'fr');
+    // Vocal dicté par le dirigeant : français. Fichier ou vidéo : langue détectée.
+    if (kind !== 'file') form.append('language', 'fr');
     form.append('response_format', 'json');
     const res = await fetchImpl(url, {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(kind === 'file' ? 180_000 : 60_000),
       headers: { authorization: `Bearer ${key}` },
       body: form,
     });

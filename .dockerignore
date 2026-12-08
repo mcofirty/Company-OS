@@ -16,3 +16,4 @@ references/*.png
 references/*.webp
 docs/screenshots
 *.png
+**/__fixtures__

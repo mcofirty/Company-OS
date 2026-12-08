@@ -9,3 +9,4 @@ specs/
 examples/
 references/
 *.md
+**/__fixtures__/
