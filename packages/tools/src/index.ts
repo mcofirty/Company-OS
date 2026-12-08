@@ -15,3 +15,4 @@ export * from './claude-team';
 export * from './workspace-format';
 export * from './files/read';
 export * from './media-intake';
+export * from './media-client';

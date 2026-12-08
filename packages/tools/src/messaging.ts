@@ -1272,7 +1272,7 @@ export function createMessagingCore(db: Db, cfg: MessagingCoreConfig) {
       if (!cfg.transcribe) {
         await t.send(
           ctx.chatId,
-          '🎙 Les messages vocaux ne sont pas encore activés sur ton serveur (transcription à configurer : voir QG › Réglages › Messagerie). Écris-moi ta demande en attendant.',
+          '🎙 Les messages vocaux ne sont pas encore activés sur ton serveur : la lecture audio s’y installe toute seule (compte quelques minutes après une mise à jour). Écris-moi ta demande en attendant.',
         );
         return;
       }

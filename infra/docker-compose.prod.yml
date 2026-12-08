@@ -140,6 +140,11 @@ services:
       STT_API_KEY: ${STT_API_KEY:-}
       STT_API_URL: ${STT_API_URL:-}
       STT_MODEL: ${STT_MODEL:-}
+      # Module média (facultatif, installé par infra/deploy/media.sh) : images des vidéos,
+      # conversion d'images, reconnaissance vocale locale. Vide : la messagerie s'en passe.
+      MEDIA_URL: ${MEDIA_URL:-}
+      MEDIA_TOKEN: ${MEDIA_TOKEN:-}
+      MEDIA_STT: ${MEDIA_STT:-}
       # Agents Claude Code : jetons des environnements (créés par infra/deploy/agents.sh).
       # Un jeton vide est ignoré ; sans jeton, la passerelle des environnements ne démarre pas.
       WORKSPACE_TOKENS: ws-1:${WS_TOKEN_1:-},ws-2:${WS_TOKEN_2:-},ws-3:${WS_TOKEN_3:-},ws-4:${WS_TOKEN_4:-},ws-5:${WS_TOKEN_5:-},ws-6:${WS_TOKEN_6:-}
@@ -149,8 +154,8 @@ services:
       WORKSPACE_EGRESS: ${WORKSPACE_EGRESS:-allowlist}
       WORKSPACE_MAX_MINUTES: ${WORKSPACE_MAX_MINUTES:-}
       WORKSPACE_MAX_COST_USD: ${WORKSPACE_MAX_COST_USD:-}
-    # Réseau interne « agents » : seul lien des environnements de travail avec la plateforme.
-    networks: [default, agents]
+    # Réseaux internes : « agents » (environnements de travail) et « media » (module média).
+    networks: [default, agents, media]
     # Pas de port HTTP : « vivant » = processus principal présent. Nécessaire car
     # `docker compose up --wait` refuse un conteneur sans healthcheck (selon la version).
     healthcheck:
@@ -233,9 +238,37 @@ services:
       EGRESS_PROXY: http://ws-6:${WS_TOKEN_6:-}@worker:4101
     volumes: [ws6data:/data, wsshared:/shared]
 
+  # Module média (ADR-089) : lit les fichiers audio / vidéo reçus par messagerie. Fichiers venus de
+  # l'extérieur : conteneur sans Internet, sans secret, sans accès à la base, en lecture seule.
+  media:
+    image: company-os-media:${IMAGE_TAG:-latest}
+    build: { context: .., dockerfile: infra/docker/media.Dockerfile }
+    pull_policy: never
+    profiles: [media]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: '1000:1000'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 128
+    mem_limit: ${MEDIA_MEMORY:-1500m}
+    cpus: ${MEDIA_CPUS:-1.5}
+    tmpfs: ['/tmp:size=512m,mode=1777']
+    networks: [media]
+    environment:
+      MEDIA_TOKEN: ${MEDIA_TOKEN:-}
+      MEDIA_STT_MODEL: ${MEDIA_STT_MODEL:-}
+      MEDIA_MAX_AUDIO_SEC: ${MEDIA_MAX_AUDIO_SEC:-}
+      MEDIA_THREADS: ${MEDIA_THREADS:-}
+    # Modèle de reconnaissance vocale : téléchargé par media.sh sur le serveur, lu seulement.
+    volumes: ['${MEDIA_MODEL_DIR:-../ops/media-models}:/models:ro']
+
 networks:
   # Pas de route vers Internet ni vers les autres services (base, Temporal, API).
   agents:
+    internal: true
+  media:
     internal: true
 
 volumes:

@@ -154,6 +154,8 @@ importers:
         specifier: '4'
         version: 4.8.4
 
+  apps/media: {}
+
   apps/runner:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':

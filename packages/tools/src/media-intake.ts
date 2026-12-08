@@ -62,7 +62,7 @@ const tooBig = (err: unknown): boolean =>
   /too big|trop (lourd|gros)|file is too/i.test(String(err));
 
 export const AUDIO_OFF =
-  'La lecture audio n’est pas encore active sur ton serveur (transcription à configurer : QG › Réglages › Messagerie).';
+  'La lecture audio n’est pas encore active sur ton serveur : elle s’y installe toute seule (compte quelques minutes après une mise à jour).';
 
 export async function intakeMedia(
   items: InboundMedia[],

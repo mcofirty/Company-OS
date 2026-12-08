@@ -94,5 +94,9 @@ fi
 if [ -x "$APP_DIR/infra/deploy/agents.sh" ]; then
   bash "$APP_DIR/infra/deploy/agents.sh" ensure quick >>/var/log/company-os-agents.log 2>&1 || true
 fi
+# 4) Module média de la messagerie (audio, vidéo) : mis en place ou réparé de la même façon.
+if [ -f "$APP_DIR/infra/deploy/media.sh" ]; then
+  bash "$APP_DIR/infra/deploy/media.sh" ensure quick >>/var/log/company-os-media.log 2>&1 || true
+fi
 write_status agent.json "{\"seenAt\":\"$(now)\",\"autoUpdate\":$([ "$(envget AUTO_UPDATE)" = "false" ] && echo false || echo true)}"
 index_backups

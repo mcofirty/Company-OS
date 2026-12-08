@@ -8,6 +8,8 @@ import {
   createMetaBridge,
   gmailClient,
   createTelegramBridge,
+  firstTranscriber,
+  mediaClientFromEnv,
   ToolGateway,
   transcriberFromEnv,
 } from '@company-os/tools';
@@ -129,6 +131,14 @@ const dispatcher = startOrgDispatchers(db, launcher, {
 const clock = startClock(db, { log });
 // Canal Telegram : interrogé ici (seul processus qui a accès au modèle) pour des réponses directes.
 const connectorKey = parseSecretKey(env.CONNECTOR_SECRET_KEY || undefined);
+// Audio et vidéo reçus par messagerie : service de transcription en ligne s'il est configuré,
+// sinon module média local (isolé, facultatif) ; sans l'un ni l'autre, lecture réduite et signalée.
+const mediaModule = mediaClientFromEnv(process.env);
+const transcribe = firstTranscriber(transcriberFromEnv(process.env), mediaModule?.transcribe);
+log('lecture audio et vidéo', {
+  transcription: transcribe ? 'active' : 'absente',
+  moduleMedia: mediaModule ? 'relié' : 'absent',
+});
 const telegram = createTelegramBridge(db, {
   secretKey: connectorKey,
   log: (msg, extra) => log(msg, extra ?? {}),
@@ -140,7 +150,8 @@ const telegram = createTelegramBridge(db, {
     mail: gmailClient,
   }),
   claude: createClaudeChat({ db, provider: liveProvider, pricing: loadPricing() }),
-  transcribe: transcriberFromEnv(process.env),
+  transcribe,
+  media: mediaModule?.service ?? null,
   mailDigest: createMailDigest(db, connectorKey),
 });
 // WhatsApp / Messenger : webhooks reçus par l'API (boîte d'entrée en base), traités ici.
@@ -155,7 +166,8 @@ const metaChannels = createMetaBridge(db, {
     mail: gmailClient,
   }),
   claude: createClaudeChat({ db, provider: liveProvider, pricing: loadPricing() }),
-  transcribe: transcriberFromEnv(process.env),
+  transcribe,
+  media: mediaModule?.service ?? null,
   mailDigest: createMailDigest(db, connectorKey),
 });
 let telegramBusy = false;
